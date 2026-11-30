@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { findSlot, formatItalianDate, formatWallTime, getAvailableSlots, getFirstBookableDate, wallTimeToUtc } from "@/lib/availability";
+import { findSlot, formatItalianDate, formatWallTime, getAvailableSlots, getFirstBookableDate, getLastBookableDate, wallTimeToUtc } from "@/lib/availability";
 import { resolveEffectiveServiceDuration, CALENDAR_UNAVAILABLE_IT, publicBookingWarnings } from "@/lib/booking";
 import { getBarber, onlineBookingBlockReason, totalsForServices } from "@/lib/catalog";
 import { resolveRuntimeServices } from "@/lib/runtime-catalog";
@@ -20,6 +20,7 @@ import {
   servicesSnapshot,
 } from "@/lib/appointments";
 import { revalidateBookingPaths } from "@/lib/revalidate-booking";
+import { warmShopHoursCache } from "@/lib/runtime-shop-hours";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,6 +42,7 @@ function honeypotOkResponse() {
 }
 
 export async function POST(request: Request) {
+  await warmShopHoursCache();
   const ip = getClientIp(request);
   const limited = rateLimit(`booking-create:${ip}`, RATE_LIMITS.bookingCreate);
   if (!limited.ok) {
@@ -92,6 +94,13 @@ export async function POST(request: Request) {
   if (body.date < getFirstBookableDate()) {
     return NextResponse.json({ error: `Le prenotazioni aprono dal ${formatItalianDate(SITE.openingDate)}.` }, { status: 400 });
   }
+  const lastBookable = getLastBookableDate();
+  if (body.date > lastBookable) {
+    return NextResponse.json(
+      { error: `Puoi prenotare fino al ${formatItalianDate(lastBookable)}.` },
+      { status: 400 },
+    );
+  }
 
   const startsAt = wallTimeToUtc(body.date, body.startTime);
 
@@ -114,6 +123,7 @@ export async function POST(request: Request) {
     durationMinutes: occupancyDuration,
     appointments: dayAppointments,
     fullSearch: true,
+    optimizationMode: "FLEXIBLE",
     calendarBlocks,
   });
   const slot = findSlot(slots, startsAt);

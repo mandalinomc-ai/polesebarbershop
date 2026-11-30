@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getBarber,
   getRealBarbers,
@@ -21,6 +21,9 @@ import {
   formatItalianDate,
   formatItalianMonth,
   getFirstBookableDate,
+  getLastBookableDate,
+  isDateWithinBookingHorizon,
+  listBookableDates,
   listOpenDayChips,
   monthCalendarWeeks,
   startOfMonth,
@@ -29,6 +32,7 @@ import {
   BOOKING_DATE_EVENT,
   BOOKING_SERVICE_EVENT,
   BOOKING_SELECTION_SYNC_EVENT,
+  BOOKING_HORIZON_DAYS,
   BOOKING_UI_DAYS,
   CANCEL_NOTICE_IT,
   SITE,
@@ -45,6 +49,7 @@ import {
   publicAvailabilityMessage,
   publicBookingWarnings,
 } from "@/lib/booking";
+import { subscribeAgendaLiveReload } from "@/lib/booking-live-sync";
 
 const STEPS = ["Servizio", "Barbiere", "Data", "Orario", "I tuoi dati", "Conferma"] as const;
 
@@ -100,7 +105,17 @@ export function FreshaBookingFlow({
     getRealBarbers().map((b) => ({ id: b.id, name: b.name, title: b.title })),
   );
   const firstBookable = useMemo(() => getFirstBookableDate(), []);
+  const lastBookable = useMemo(() => getLastBookableDate(), []);
+  /** Short window for occupancy summary / prefetch (API caps summaryDates). */
   const days = useMemo(() => listOpenDayChips(BOOKING_UI_DAYS), []);
+  /** Full horizon — month grid must reach future months (e.g. Dec from November). */
+  const bookableDates = useMemo(
+    () => listBookableDates(BOOKING_HORIZON_DAYS),
+    [],
+  );
+  const bookableSet = useMemo(() => new Set(bookableDates), [bookableDates]);
+  const minMonth = useMemo(() => startOfMonth(firstBookable), [firstBookable]);
+  const maxMonth = useMemo(() => startOfMonth(lastBookable), [lastBookable]);
   const [date, setDate] = useState(days[0]?.date || firstBookable);
   const [month, setMonth] = useState(startOfMonth(days[0]?.date || firstBookable));
   const [slots, setSlots] = useState<ApiSlot[]>([]);
@@ -114,6 +129,14 @@ export function FreshaBookingFlow({
   const [slot, setSlot] = useState<ApiSlot | null>(null);
   /** HH:MM locked when the client picks an orario — survives slot reloads. */
   const [lockedStartTime, setLockedStartTime] = useState<string | null>(null);
+  /** Ignore stale /api/availability responses when date/barber/services change mid-flight. */
+  const slotsRequestIdRef = useRef(0);
+  const slotsAbortRef = useRef<AbortController | null>(null);
+  const summaryAbortRef = useRef<AbortController | null>(null);
+  /** Prefetch / micro-cache of day slots (same key, ≤1.5s) — cleared on agenda live reload. */
+  const slotsMemCacheRef = useRef<
+    Map<string, { at: number; slots: ApiSlot[]; warning: string }>
+  >(new Map());
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -184,7 +207,10 @@ export function FreshaBookingFlow({
   useEffect(() => {
     const apply = (iso: string | null) => {
       if (!iso) return;
-      if (days.some((d) => d.date === iso)) setDate(iso);
+      if (bookableSet.has(iso) || isDateWithinBookingHorizon(iso)) {
+        setDate(iso);
+        setMonth(startOfMonth(iso));
+      }
     };
     apply(readBookingDateFromLocation());
     const onPick = (event: Event) => {
@@ -192,7 +218,7 @@ export function FreshaBookingFlow({
     };
     window.addEventListener(BOOKING_DATE_EVENT, onPick);
     return () => window.removeEventListener(BOOKING_DATE_EVENT, onPick);
-  }, [days]);
+  }, [bookableSet]);
 
   useEffect(() => {
     const apply = (serviceId: string | null, opts?: { replace?: boolean }) => {
@@ -259,40 +285,16 @@ export function FreshaBookingFlow({
     };
   }, []);
 
-  const loadSlots = useCallback(async () => {
-    if (!date || totals.durationMin <= 0 || onlineBlockedReason) return;
-    setSlotsState("loading");
-    setSlotsWarning("");
-    try {
-      const params = new URLSearchParams({
-        date,
-        barberId,
-        serviceIds: selectedIds.join(","),
-        duration: String(totals.durationMin),
-        summaryDates: days.map((d) => d.date).join(","),
-      });
-      const res = await fetch(`/api/availability?${params.toString()}`);
-      const json = (await res.json()) as {
-        slots?: ApiSlot[];
-        days?: { date: string; full?: boolean }[];
-        error?: string;
-        warning?: string;
-        sourceUnavailable?: boolean;
-      };
-      if (!res.ok || json.sourceUnavailable) {
-        setSlots([]);
-        // Keep a locked orario so Conferma still works after a transient reload error.
-        setSlotsState("error");
-        setSlotsWarning(
-          publicAvailabilityMessage(json.warning || json.error) ||
-            CALENDAR_UNAVAILABLE_IT,
-        );
-        return;
-      }
-      const incoming = Array.isArray(json.slots) ? json.slots : [];
-      // Smart available starts only — no endless booked micro-slots.
-      const availableOnly = incoming.filter((s) => !isSlotTaken(s));
+  const slotsCacheKey = useCallback(
+    (iso: string) => `${iso}|${barberId}|${selectedIds.join(",")}`,
+    [barberId, selectedIds],
+  );
+
+  const applyAvailableSlots = useCallback(
+    (availableOnly: ApiSlot[], warning: string) => {
       setSlots(availableOnly);
+      setSlotsWarning(warning);
+      setSlotsState("ready");
       setSlot((curr) => {
         const want = lockedStartTime || curr?.label;
         if (!want) return curr;
@@ -300,58 +302,268 @@ export function FreshaBookingFlow({
           (s) => s.label === want || s.start === curr?.start,
         );
         if (match) return match;
-        // Past orario step: keep prior object so Conferma can still POST the locked time.
-        if (lockedStartTime && curr) return curr;
-        if (lockedStartTime) {
-          return {
-            start: "",
-            end: "",
-            label: lockedStartTime,
-            barberId,
-            available: true,
-            booked: false,
-          };
+        if (lockedStartTime && !match) {
+          setLockedStartTime(null);
+          return null;
         }
         return null;
       });
-      if (Array.isArray(json.days)) {
-        const next: Record<string, DayOccupancyChip> = {};
-        for (const row of json.days) {
-          if (row?.date) next[row.date] = { full: Boolean(row.full) };
-        }
-        setDayOccupancy(next);
+    },
+    [lockedStartTime],
+  );
+
+  /** Selected-day slots only (`summary=0`) — keeps orari near-instant on date change. */
+  const loadSlots = useCallback(
+    async (overrideDate?: string) => {
+      const targetDate = overrideDate || date;
+      if (!targetDate || totals.durationMin <= 0 || onlineBlockedReason) return;
+
+      try {
+        slotsAbortRef.current?.abort();
+      } catch {
+        /* ignore */
       }
-      setSlotsWarning(publicAvailabilityMessage(json.warning) || "");
-      setSlotsState("ready");
+      const ac = new AbortController();
+      slotsAbortRef.current = ac;
+      const requestId = ++slotsRequestIdRef.current;
+      const cacheKey = slotsCacheKey(targetDate);
+
+      const cached = slotsMemCacheRef.current.get(cacheKey);
+      if (cached && Date.now() - cached.at < 1500) {
+        applyAvailableSlots(cached.slots, cached.warning);
+      } else {
+        // Skeleton path — never flash another day's orari.
+        setSlots([]);
+        setSlotsState("loading");
+        setSlotsWarning("");
+      }
+
+      try {
+        const params = new URLSearchParams({
+          date: targetDate,
+          barberId,
+          serviceIds: selectedIds.join(","),
+          summary: "0",
+          _ts: String(Date.now()),
+        });
+        const res = await fetch(`/api/availability?${params.toString()}`, {
+          cache: "no-store",
+          signal: ac.signal,
+          headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
+        });
+        if (requestId !== slotsRequestIdRef.current) return;
+        const json = (await res.json()) as {
+          slots?: ApiSlot[];
+          error?: string;
+          warning?: string;
+          sourceUnavailable?: boolean;
+        };
+        if (requestId !== slotsRequestIdRef.current) return;
+        if (!res.ok || json.sourceUnavailable) {
+          setSlots([]);
+          setSlotsState("error");
+          setSlotsWarning(
+            publicAvailabilityMessage(json.warning || json.error) ||
+              CALENDAR_UNAVAILABLE_IT,
+          );
+          return;
+        }
+        const incoming = Array.isArray(json.slots) ? json.slots : [];
+        const availableOnly = incoming.filter((s) => !isSlotTaken(s));
+        const warning = publicAvailabilityMessage(json.warning) || "";
+        slotsMemCacheRef.current.set(cacheKey, {
+          at: Date.now(),
+          slots: availableOnly,
+          warning,
+        });
+        applyAvailableSlots(availableOnly, warning);
+
+        // Prefetch adjacent open days in background (feeds micro-cache).
+        const idx = days.findIndex((d) => d.date === targetDate);
+        for (const neighbor of [days[idx - 1], days[idx + 1]]) {
+          if (!neighbor?.date) continue;
+          const nKey = slotsCacheKey(neighbor.date);
+          const hit = slotsMemCacheRef.current.get(nKey);
+          if (hit && Date.now() - hit.at < 1500) continue;
+          const nParams = new URLSearchParams({
+            date: neighbor.date,
+            barberId,
+            serviceIds: selectedIds.join(","),
+            summary: "0",
+            _ts: String(Date.now()),
+          });
+          void fetch(`/api/availability?${nParams.toString()}`, {
+            cache: "no-store",
+            headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
+          })
+            .then(async (nRes) => {
+              if (!nRes.ok) return;
+              const nJson = (await nRes.json()) as {
+                slots?: ApiSlot[];
+                warning?: string;
+                sourceUnavailable?: boolean;
+              };
+              if (nJson.sourceUnavailable) return;
+              const nSlots = (Array.isArray(nJson.slots) ? nJson.slots : []).filter(
+                (s) => !isSlotTaken(s),
+              );
+              slotsMemCacheRef.current.set(nKey, {
+                at: Date.now(),
+                slots: nSlots,
+                warning: publicAvailabilityMessage(nJson.warning) || "",
+              });
+            })
+            .catch(() => {
+              /* ignore prefetch errors */
+            });
+        }
+      } catch {
+        if (ac.signal.aborted || requestId !== slotsRequestIdRef.current) return;
+        setSlots([]);
+        setSlotsState("error");
+        setSlotsWarning(CALENDAR_UNAVAILABLE_IT);
+      }
+    },
+    [
+      date,
+      barberId,
+      totals.durationMin,
+      selectedIds,
+      days,
+      onlineBlockedReason,
+      slotsCacheKey,
+      applyAvailableSlots,
+    ],
+  );
+
+  /** Calendar "full day" chips — separate from orari so date clicks stay fast. */
+  const loadDayOccupancySummary = useCallback(async () => {
+    if (!date || totals.durationMin <= 0 || onlineBlockedReason) return;
+    try {
+      summaryAbortRef.current?.abort();
     } catch {
-      setSlots([]);
-      setSlotsState("error");
-      setSlotsWarning(CALENDAR_UNAVAILABLE_IT);
+      /* ignore */
+    }
+    const ac = new AbortController();
+    summaryAbortRef.current = ac;
+    try {
+      const monthDates = monthCalendarWeeks(month)
+        .flat()
+        .filter((cell): cell is NonNullable<typeof cell> => Boolean(cell))
+        .filter((cell) => bookableSet.has(cell.date))
+        .map((cell) => cell.date);
+      const params = new URLSearchParams({
+        date,
+        barberId,
+        serviceIds: selectedIds.join(","),
+        // Prefer visible month + near-term chips so future-month occupancy loads.
+        summaryDates: [...new Set([...monthDates, ...days.map((d) => d.date)])].join(
+          ",",
+        ),
+        _ts: String(Date.now()),
+      });
+      const res = await fetch(`/api/availability?${params.toString()}`, {
+        cache: "no-store",
+        signal: ac.signal,
+        headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
+      });
+      if (ac.signal.aborted) return;
+      const json = (await res.json()) as {
+        days?: { date: string; full?: boolean }[];
+        sourceUnavailable?: boolean;
+      };
+      if (!res.ok || json.sourceUnavailable || !Array.isArray(json.days)) return;
+      const next: Record<string, DayOccupancyChip> = {};
+      for (const row of json.days) {
+        if (row?.date) next[row.date] = { full: Boolean(row.full) };
+      }
+      setDayOccupancy(next);
+    } catch {
+      /* summary is non-blocking */
     }
   }, [
     date,
+    month,
     barberId,
-    totals.durationMin,
     selectedIds,
     days,
+    bookableSet,
+    totals.durationMin,
     onlineBlockedReason,
-    lockedStartTime,
   ]);
 
+  /** Selecting a calendar day fetches that day's orari immediately (fast path). */
+  const selectDate = useCallback(
+    (iso: string) => {
+      setDate(iso);
+      setSlot(null);
+      setLockedStartTime(null);
+      setSlots([]);
+      setSlotsState("loading");
+      setSlotsWarning("");
+      if (totals.durationMin > 0 && !onlineBlockedReason) {
+        void loadSlots(iso);
+      }
+    },
+    [loadSlots, totals.durationMin, onlineBlockedReason],
+  );
+
+  // Load orari + occupancy summary when entering date/orario or barber/services change.
+  // Date clicks are handled by selectDate — do not depend on `date` here (avoids double fetch).
   useEffect(() => {
     if (step >= 3 && totals.durationMin > 0 && !onlineBlockedReason) {
       void loadSlots();
+      void loadDayOccupancySummary();
     }
-  }, [step, loadSlots, totals.durationMin, onlineBlockedReason]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: skip date-driven refetch
+  }, [step, barberId, selectedIds.join("|"), totals.durationMin, onlineBlockedReason]);
+
+  // Mobile / PWA: refresh slots when returning to the tab (gestionale may have
+  // changed blocks) or when another tab broadcasts an agenda update.
+  useEffect(() => {
+    if (step < 3 || totals.durationMin <= 0 || onlineBlockedReason) return;
+    return subscribeAgendaLiveReload(() => {
+      slotsMemCacheRef.current.clear();
+      void loadSlots();
+      void loadDayOccupancySummary();
+    });
+  }, [
+    step,
+    loadSlots,
+    loadDayOccupancySummary,
+    totals.durationMin,
+    onlineBlockedReason,
+  ]);
 
   useEffect(() => {
     setSlot(null);
     setLockedStartTime(null);
-  }, [date, barberId, selectedIds.join("|")]);
+    setSlots([]);
+    setSlotsWarning("");
+    slotsMemCacheRef.current.clear();
+    if (step >= 3 && totals.durationMin > 0 && !onlineBlockedReason) {
+      setSlotsState("loading");
+    }
+  }, [barberId, selectedIds.join("|")]);
 
   useEffect(() => {
     setMonth(startOfMonth(date));
   }, [date]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        slotsAbortRef.current?.abort();
+      } catch {
+        /* ignore */
+      }
+      try {
+        summaryAbortRef.current?.abort();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, []);
 
   function toggleService(id: string) {
     if (isWhatsAppOnlyService(id)) return;
@@ -748,7 +960,13 @@ export function FreshaBookingFlow({
                 <button
                   type="button"
                   className="fresha-back"
-                  onClick={() => setMonth((curr) => addMonths(curr, -1))}
+                  disabled={month <= minMonth}
+                  onClick={() =>
+                    setMonth((curr) => {
+                      const prev = addMonths(curr, -1);
+                      return prev < minMonth ? minMonth : prev;
+                    })
+                  }
                   aria-label="Mese precedente"
                 >
                   ‹
@@ -757,7 +975,13 @@ export function FreshaBookingFlow({
                 <button
                   type="button"
                   className="fresha-back"
-                  onClick={() => setMonth((curr) => addMonths(curr, 1))}
+                  disabled={month >= maxMonth}
+                  onClick={() =>
+                    setMonth((curr) => {
+                      const next = addMonths(curr, 1);
+                      return next > maxMonth ? maxMonth : next;
+                    })
+                  }
                   aria-label="Mese successivo"
                 >
                   ›
@@ -773,7 +997,7 @@ export function FreshaBookingFlow({
                   if (!cell) {
                     return <span key={`pad-${index}`} className="cal-day pad" />;
                   }
-                  const bookable = days.some((d) => d.date === cell.date);
+                  const bookable = bookableSet.has(cell.date);
                   const full = Boolean(dayOccupancy[cell.date]?.full);
                   const selected = date === cell.date;
                   return (
@@ -784,7 +1008,7 @@ export function FreshaBookingFlow({
                       disabled={!bookable}
                       onClick={() => {
                         if (!bookable) return;
-                        setDate(cell.date);
+                        selectDate(cell.date);
                       }}
                       aria-label={
                         full
@@ -805,8 +1029,16 @@ export function FreshaBookingFlow({
           <>
             <h3>Scegli l&apos;orario</h3>
             <p className="booking-open-note">{formatItalianDate(date)}</p>
-            {slotsState === "loading" && (
-              <p className="slot-status">Caricamento orari…</p>
+            {slotsState === "loading" && slots.length === 0 && (
+              <div
+                className="slot-grid slot-grid-skeleton"
+                role="status"
+                aria-label="Caricamento orari"
+              >
+                {Array.from({ length: 8 }, (_, i) => (
+                  <span key={i} className="slot-skeleton" />
+                ))}
+              </div>
             )}
             {slotsWarning ? (
               <p className="slot-status">{slotsWarning}</p>
