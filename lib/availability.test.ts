@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BARBERS } from "./catalog";
-import { getAvailableSlots, getFirstBookableDate, getOccupancyGrid, getScheduleSlots, summarizeSchedule, weekdayOfDate, wallTimeToUtc, isClosedDay, mondayOfWeek, listOpenDayChips, monthCalendarWeeks, addMonths, formatItalianMonth } from "./availability";
+import { getAvailableSlots, getFirstBookableDate, getLastBookableDate, getOccupancyGrid, getScheduleSlots, summarizeSchedule, weekdayOfDate, wallTimeToUtc, isClosedDay, isDateWithinBookingHorizon, mondayOfWeek, listBookableDates, listOpenDayChips, monthCalendarWeeks, addMonths, formatItalianMonth } from "./availability";
+import { BOOKING_HORIZON_DAYS, BOOKING_UI_DAYS } from "./site-config";
 import { CONFIG_CALENDAR_BLOCKS } from "./booking/calendar-blocks";
 
 const TUESDAY = "2026-09-08";
@@ -30,6 +31,27 @@ describe("timezone helpers", () => {
     const chips = listOpenDayChips(3, wallTimeToUtc("2026-08-31", "18:00"));
     expect(chips.map((c) => c.date)).toEqual(["2026-09-07", "2026-09-08", "2026-09-09"]);
     expect(chips[0]?.dow.toLowerCase()).toMatch(/lun/);
+  });
+  it("horizon reaches December from early November even when UI chips stop earlier", () => {
+    const earlyNov = wallTimeToUtc("2026-11-01", "12:00");
+    const chips = listOpenDayChips(BOOKING_UI_DAYS, earlyNov);
+    expect(chips.some((c) => c.date === "2026-12-23")).toBe(false);
+    expect(chips.at(-1)!.date < "2026-12-23").toBe(true);
+
+    const horizon = listBookableDates(BOOKING_HORIZON_DAYS, earlyNov);
+    expect(horizon).toContain("2026-12-23");
+    expect(isDateWithinBookingHorizon("2026-12-23", earlyNov)).toBe(true);
+    expect(getLastBookableDate(earlyNov) >= "2026-12-23").toBe(true);
+    expect(isClosedDay("2026-12-23")).toBe(false);
+  });
+  it("month calendar can navigate to December and mark Dec 23 in-month", () => {
+    const weeks = monthCalendarWeeks("2026-12-01");
+    const cells = weeks.flat().filter(Boolean);
+    const dec23 = cells.find((c) => c!.date === "2026-12-23");
+    expect(dec23).toBeTruthy();
+    expect(dec23!.inMonth).toBe(true);
+    expect(dec23!.closed).toBe(false);
+    expect(addMonths("2026-11-01", 1)).toBe("2026-12-01");
   });
 });
 

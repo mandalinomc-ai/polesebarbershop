@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { findSlot, formatItalianDate, formatWallTime, getAvailableSlots, getFirstBookableDate, wallTimeToUtc } from "@/lib/availability";
+import { findSlot, formatItalianDate, formatWallTime, getAvailableSlots, getFirstBookableDate, getLastBookableDate, wallTimeToUtc } from "@/lib/availability";
 import { resolveEffectiveServiceDuration, CALENDAR_UNAVAILABLE_IT, publicBookingWarnings } from "@/lib/booking";
 import { getBarber, onlineBookingBlockReason, totalsForServices } from "@/lib/catalog";
 import { resolveRuntimeServices } from "@/lib/runtime-catalog";
@@ -93,6 +93,13 @@ export async function POST(request: Request) {
   const occupancyDuration = resolved.durationMin;
   if (body.date < getFirstBookableDate()) {
     return NextResponse.json({ error: `Le prenotazioni aprono dal ${formatItalianDate(SITE.openingDate)}.` }, { status: 400 });
+  }
+  const lastBookable = getLastBookableDate();
+  if (body.date > lastBookable) {
+    return NextResponse.json(
+      { error: `Puoi prenotare fino al ${formatItalianDate(lastBookable)}.` },
+      { status: 400 },
+    );
   }
 
   const startsAt = wallTimeToUtc(body.date, body.startTime);

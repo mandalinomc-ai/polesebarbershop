@@ -24,6 +24,7 @@ import {
   CANCEL_MINUTES_BEFORE,
   CANCEL_NOTICE_IT,
   BOOKING_UI_DAYS,
+  BOOKING_HORIZON_DAYS,
   HERO_CALENDAR_DAYS,
   IS_COMING_SOON,
   NOTIFY_WHATSAPP_MESSAGE,
@@ -517,9 +518,12 @@ describe("public copy vs official identity", () => {
 
   it("does not cap total bookings — wizard shows many open days", () => {
     expect(BOOKING_UI_DAYS).toBeGreaterThan(16);
+    expect(BOOKING_HORIZON_DAYS).toBeGreaterThanOrEqual(BOOKING_UI_DAYS);
     expect(HERO_CALENDAR_DAYS).toBeGreaterThanOrEqual(12);
     const wizard = readFileSync(join(process.cwd(), "components/booking/FreshaBookingFlow.tsx"), "utf8");
     expect(wizard).toMatch(/BOOKING_UI_DAYS/);
+    expect(wizard).toMatch(/BOOKING_HORIZON_DAYS/);
+    expect(wizard).toMatch(/getLastBookableDate|listBookableDates/);
     expect(wizard).toMatch(/Prenota già ora/);
     const crm = readFileSync(join(process.cwd(), "app/api/admin/crm/route.ts"), "utf8");
     expect(crm).toMatch(/fetchAllPages/);

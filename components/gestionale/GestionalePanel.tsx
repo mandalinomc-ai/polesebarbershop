@@ -26,6 +26,7 @@ import { WEEKDAY_OPTIONS_IT } from "@/lib/subscriptions";
 import {
   formatItalianDate,
   getFirstBookableDate,
+  getLastBookableDate,
   getOccupancyGrid,
   OCCUPANCY_STEP_MINUTES,
   wallTimeToUtc,
@@ -642,6 +643,7 @@ export function GestionalePanel() {
               type="date"
               value={date}
               min={SITE.openingDate}
+              max={getLastBookableDate()}
               onChange={(e) => setDate(e.target.value)}
               aria-label="Data agenda"
             />
@@ -2975,7 +2977,7 @@ function MoveModal({
         <p className="slot-status">{appt.serviceNames}</p>
         <label>
           Data
-          <input className="input-lux" type="date" value={moveDate} min={SITE.openingDate} onChange={(e) => setMoveDate(e.target.value)} />
+          <input className="input-lux" type="date" value={moveDate} min={SITE.openingDate} max={getLastBookableDate()} onChange={(e) => setMoveDate(e.target.value)} />
         </label>
         <label>
           Orario

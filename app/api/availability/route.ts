@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   formatItalianDate,
   getFirstBookableDate,
+  getLastBookableDate,
   getScheduleSlots,
   isClosedDay,
   summarizeSchedule,
@@ -161,6 +162,7 @@ export async function GET(request: Request) {
   const durationMinutes = resolved.durationMin;
 
   const first = getFirstBookableDate();
+  const last = getLastBookableDate();
   if (date < first) {
     return NextResponse.json({
       date,
@@ -170,6 +172,17 @@ export async function GET(request: Request) {
       shopOpen: false,
       durationMinutes,
       warning: `Le prenotazioni aprono dal ${formatItalianDate(SITE.openingDate)}.`,
+    });
+  }
+  if (date > last) {
+    return NextResponse.json({
+      date,
+      slots: [],
+      days: [{ date, availableCount: 0, bookedCount: 0, full: false }],
+      firstBookableDate: first,
+      shopOpen: false,
+      durationMinutes,
+      warning: `Puoi prenotare fino al ${formatItalianDate(last)}.`,
     });
   }
 

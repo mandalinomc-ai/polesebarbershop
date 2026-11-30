@@ -21,6 +21,9 @@ import {
   formatItalianDate,
   formatItalianMonth,
   getFirstBookableDate,
+  getLastBookableDate,
+  isDateWithinBookingHorizon,
+  listBookableDates,
   listOpenDayChips,
   monthCalendarWeeks,
   startOfMonth,
@@ -29,6 +32,7 @@ import {
   BOOKING_DATE_EVENT,
   BOOKING_SERVICE_EVENT,
   BOOKING_SELECTION_SYNC_EVENT,
+  BOOKING_HORIZON_DAYS,
   BOOKING_UI_DAYS,
   CANCEL_NOTICE_IT,
   SITE,
@@ -101,7 +105,17 @@ export function FreshaBookingFlow({
     getRealBarbers().map((b) => ({ id: b.id, name: b.name, title: b.title })),
   );
   const firstBookable = useMemo(() => getFirstBookableDate(), []);
+  const lastBookable = useMemo(() => getLastBookableDate(), []);
+  /** Short window for occupancy summary / prefetch (API caps summaryDates). */
   const days = useMemo(() => listOpenDayChips(BOOKING_UI_DAYS), []);
+  /** Full horizon — month grid must reach future months (e.g. Dec from November). */
+  const bookableDates = useMemo(
+    () => listBookableDates(BOOKING_HORIZON_DAYS),
+    [],
+  );
+  const bookableSet = useMemo(() => new Set(bookableDates), [bookableDates]);
+  const minMonth = useMemo(() => startOfMonth(firstBookable), [firstBookable]);
+  const maxMonth = useMemo(() => startOfMonth(lastBookable), [lastBookable]);
   const [date, setDate] = useState(days[0]?.date || firstBookable);
   const [month, setMonth] = useState(startOfMonth(days[0]?.date || firstBookable));
   const [slots, setSlots] = useState<ApiSlot[]>([]);
@@ -193,7 +207,10 @@ export function FreshaBookingFlow({
   useEffect(() => {
     const apply = (iso: string | null) => {
       if (!iso) return;
-      if (days.some((d) => d.date === iso)) setDate(iso);
+      if (bookableSet.has(iso) || isDateWithinBookingHorizon(iso)) {
+        setDate(iso);
+        setMonth(startOfMonth(iso));
+      }
     };
     apply(readBookingDateFromLocation());
     const onPick = (event: Event) => {
@@ -201,7 +218,7 @@ export function FreshaBookingFlow({
     };
     window.addEventListener(BOOKING_DATE_EVENT, onPick);
     return () => window.removeEventListener(BOOKING_DATE_EVENT, onPick);
-  }, [days]);
+  }, [bookableSet]);
 
   useEffect(() => {
     const apply = (serviceId: string | null, opts?: { replace?: boolean }) => {
@@ -430,11 +447,19 @@ export function FreshaBookingFlow({
     const ac = new AbortController();
     summaryAbortRef.current = ac;
     try {
+      const monthDates = monthCalendarWeeks(month)
+        .flat()
+        .filter((cell): cell is NonNullable<typeof cell> => Boolean(cell))
+        .filter((cell) => bookableSet.has(cell.date))
+        .map((cell) => cell.date);
       const params = new URLSearchParams({
         date,
         barberId,
         serviceIds: selectedIds.join(","),
-        summaryDates: days.map((d) => d.date).join(","),
+        // Prefer visible month + near-term chips so future-month occupancy loads.
+        summaryDates: [...new Set([...monthDates, ...days.map((d) => d.date)])].join(
+          ",",
+        ),
         _ts: String(Date.now()),
       });
       const res = await fetch(`/api/availability?${params.toString()}`, {
@@ -458,9 +483,11 @@ export function FreshaBookingFlow({
     }
   }, [
     date,
+    month,
     barberId,
     selectedIds,
     days,
+    bookableSet,
     totals.durationMin,
     onlineBlockedReason,
   ]);
@@ -933,7 +960,13 @@ export function FreshaBookingFlow({
                 <button
                   type="button"
                   className="fresha-back"
-                  onClick={() => setMonth((curr) => addMonths(curr, -1))}
+                  disabled={month <= minMonth}
+                  onClick={() =>
+                    setMonth((curr) => {
+                      const prev = addMonths(curr, -1);
+                      return prev < minMonth ? minMonth : prev;
+                    })
+                  }
                   aria-label="Mese precedente"
                 >
                   ‹
@@ -942,7 +975,13 @@ export function FreshaBookingFlow({
                 <button
                   type="button"
                   className="fresha-back"
-                  onClick={() => setMonth((curr) => addMonths(curr, 1))}
+                  disabled={month >= maxMonth}
+                  onClick={() =>
+                    setMonth((curr) => {
+                      const next = addMonths(curr, 1);
+                      return next > maxMonth ? maxMonth : next;
+                    })
+                  }
                   aria-label="Mese successivo"
                 >
                   ›
@@ -958,7 +997,7 @@ export function FreshaBookingFlow({
                   if (!cell) {
                     return <span key={`pad-${index}`} className="cal-day pad" />;
                   }
-                  const bookable = days.some((d) => d.date === cell.date);
+                  const bookable = bookableSet.has(cell.date);
                   const full = Boolean(dayOccupancy[cell.date]?.full);
                   const selected = date === cell.date;
                   return (

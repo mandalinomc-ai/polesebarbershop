@@ -239,6 +239,25 @@ export function getFirstBookableDate(now: Date = new Date()): string {
   return today > SITE.openingDate ? today : SITE.openingDate;
 }
 
+/**
+ * Last open day selectable online — BOOKING_HORIZON_DAYS open days from first bookable.
+ * Month calendars must use this (not the shorter BOOKING_UI_DAYS chip window).
+ */
+export function getLastBookableDate(now: Date = new Date()): string {
+  const dates = listBookableDates(BOOKING_HORIZON_DAYS, now);
+  return dates[dates.length - 1] ?? getFirstBookableDate(now);
+}
+
+/** True when an open civil date falls inside the online booking horizon. */
+export function isDateWithinBookingHorizon(
+  date: string,
+  now: Date = new Date(),
+): boolean {
+  if (isClosedDay(date)) return false;
+  if (date < getFirstBookableDate(now)) return false;
+  return date <= getLastBookableDate(now);
+}
+
 export function addDays(date: string, days: number): string {
   const { y, m, d } = parseDateParts(date);
   const next = new Date(Date.UTC(y, m - 1, d + days, 12, 0, 0));
