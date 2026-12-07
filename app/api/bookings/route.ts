@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { findSlot, formatItalianDate, formatWallTime, getAvailableSlots, getFirstBookableDate, wallTimeToUtc } from "@/lib/availability";
+import { findSlot, formatItalianDate, formatWallTime, getAvailableSlots, getFirstBookableDate, getLastBookableDate, wallTimeToUtc } from "@/lib/availability";
 import { resolveEffectiveServiceDuration, CALENDAR_UNAVAILABLE_IT, publicBookingWarnings } from "@/lib/booking";
 import { getBarber, onlineBookingBlockReason, totalsForServices } from "@/lib/catalog";
 import { resolveRuntimeServices } from "@/lib/runtime-catalog";
@@ -20,6 +20,7 @@ import {
   servicesSnapshot,
 } from "@/lib/appointments";
 import { revalidateBookingPaths } from "@/lib/revalidate-booking";
+import { warmShopHoursCache } from "@/lib/runtime-shop-hours";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,6 +42,7 @@ function honeypotOkResponse() {
 }
 
 export async function POST(request: Request) {
+  await warmShopHoursCache();
   const ip = getClientIp(request);
   const limited = rateLimit(`booking-create:${ip}`, RATE_LIMITS.bookingCreate);
   if (!limited.ok) {
@@ -67,7 +69,7 @@ export async function POST(request: Request) {
   }
 
   // Server resolves duration/price from catalog (+ DB overlays). Never trust client minutes/€.
-  await ensureRuntimeBarbers();
+  const runtimeBarbers = await ensureRuntimeBarbers();
   const services = await resolveRuntimeServices(body.serviceIds);
   if (!services) return NextResponse.json({ error: "Seleziona almeno un servizio valido." }, { status: 400 });
   const blockReason = onlineBookingBlockReason(services);
@@ -92,6 +94,13 @@ export async function POST(request: Request) {
   if (body.date < getFirstBookableDate()) {
     return NextResponse.json({ error: `Le prenotazioni aprono dal ${formatItalianDate(SITE.openingDate)}.` }, { status: 400 });
   }
+  const lastBookable = getLastBookableDate();
+  if (body.date > lastBookable) {
+    return NextResponse.json(
+      { error: `Puoi prenotare fino al ${formatItalianDate(lastBookable)}.` },
+      { status: 400 },
+    );
+  }
 
   const startsAt = wallTimeToUtc(body.date, body.startTime);
 
@@ -113,7 +122,9 @@ export async function POST(request: Request) {
     barberId: body.barberId,
     durationMinutes: occupancyDuration,
     appointments: dayAppointments,
+    barbers: runtimeBarbers,
     fullSearch: true,
+    optimizationMode: "FLEXIBLE",
     calendarBlocks,
   });
   const slot = findSlot(slots, startsAt);

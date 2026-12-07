@@ -251,6 +251,7 @@ export const BARBERS: Barber[] = [
 /** Display name for archived / legacy barber ids still present on old rows. */
 export const ARCHIVED_BARBER_LABEL: Record<string, string> = {
   davide: "Davide (archiviato)",
+  francesco: "Francesco (archiviato)",
 };
 
 /** Populated by loadRuntimeBarbers() — DB staff + seed. */
@@ -264,12 +265,21 @@ export function getRuntimeBarbersOverlay(): Barber[] | null {
   return runtimeBarbersOverlay;
 }
 
+/**
+ * Resolve the barber list for scheduling / agenda.
+ * `undefined` → runtime DB overlay (if loaded) → seed BARBERS.
+ * Pass an explicit array only when tests or callers want a fixed roster.
+ */
+export function resolveBarbersList(override?: Barber[]): Barber[] {
+  return override ?? runtimeBarbersOverlay ?? BARBERS;
+}
+
 export function getService(id: string) {
   return SERVICES.find((s) => s.id === id);
 }
 
 function barbersSource(override?: Barber[]): Barber[] {
-  return override || runtimeBarbersOverlay || BARBERS;
+  return resolveBarbersList(override);
 }
 
 export function getBarber(id: string, barbers?: Barber[]) {

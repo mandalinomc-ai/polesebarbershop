@@ -3,9 +3,11 @@ import {
   BARBERS,
   type Barber,
   getRealBarbers,
+  resolveBarbersList,
   SHOP_HOURS,
   type DayHours,
 } from "./catalog";
+import { getRuntimeShopHoursMap } from "./runtime-shop-hours";
 import {
   BOOKING_BUFFER_MINUTES,
   DEFAULT_OPTIMIZATION_MODE,
@@ -217,20 +219,44 @@ function asDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
-export function getHoursForDate(barber: Barber, date: string): DayHours {
+export function getHoursForDate(_barber: Barber, date: string): DayHours {
+  // Shop hours from gestionale (cached) are the single source of truth.
   return (
-    barber.hours[weekdayOfDate(date)] ?? SHOP_HOURS[weekdayOfDate(date)] ?? null
+    getRuntimeShopHoursMap()[weekdayOfDate(date)] ??
+    SHOP_HOURS[weekdayOfDate(date)] ??
+    null
   );
 }
 
 export function isClosedDay(date: string, barber?: Barber): boolean {
   if (barber) return getHoursForDate(barber, date) === null;
+  const runtime = getRuntimeShopHoursMap()[weekdayOfDate(date)];
+  if (runtime !== undefined) return runtime === null;
   return SHOP_HOURS[weekdayOfDate(date)] === null;
 }
 
 export function getFirstBookableDate(now: Date = new Date()): string {
   const today = formatWallDate(now);
   return today > SITE.openingDate ? today : SITE.openingDate;
+}
+
+/**
+ * Last open day selectable online — BOOKING_HORIZON_DAYS open days from first bookable.
+ * Month calendars must use this (not the shorter BOOKING_UI_DAYS chip window).
+ */
+export function getLastBookableDate(now: Date = new Date()): string {
+  const dates = listBookableDates(BOOKING_HORIZON_DAYS, now);
+  return dates[dates.length - 1] ?? getFirstBookableDate(now);
+}
+
+/** True when an open civil date falls inside the online booking horizon. */
+export function isDateWithinBookingHorizon(
+  date: string,
+  now: Date = new Date(),
+): boolean {
+  if (isClosedDay(date)) return false;
+  if (date < getFirstBookableDate(now)) return false;
+  return date <= getLastBookableDate(now);
 }
 
 export function addDays(date: string, days: number): string {
@@ -478,7 +504,6 @@ export function getScheduleSlots(input: GetAvailableSlotsInput): ScheduleSlot[] 
     barberId,
     durationMinutes,
     appointments = [],
-    barbers = BARBERS,
     now = new Date(),
     minNoticeMinutes = MIN_NOTICE_MINUTES,
     slotStepMinutes = SLOT_INTERVAL_MINUTES,
@@ -488,6 +513,9 @@ export function getScheduleSlots(input: GetAvailableSlotsInput): ScheduleSlot[] 
     fullSearch = false,
     calendarBlocks = CONFIG_CALENDAR_BLOCKS,
   } = input;
+  // Prefer explicit list; otherwise runtime DB overlay (Zair etc.); else seed.
+  // Never default to seed BARBERS when overlay is loaded — that hid extra staff.
+  const barbers = resolveBarbersList(input.barbers);
 
   const displayIntervalMinutes =
     input.displayIntervalMinutes !== undefined
@@ -689,8 +717,9 @@ export function findBestAvailability(input: {
   // Rank using the assigned barber's free windows (anyone → per-slot barber).
   let best: { slot: Slot; rank: SlotRank; score: number } | null = null;
   for (const slot of slots) {
+    const roster = resolveBarbersList(input.barbers);
     const hours = getHoursForDate(
-      (input.barbers ?? BARBERS).find((b) => b.id === slot.barberId) ??
+      roster.find((b) => b.id === slot.barberId) ??
         BARBERS.find((b) => b.id === slot.barberId)!,
       input.date,
     );
@@ -786,7 +815,9 @@ export function listDayHourStarts(
 ): string[] {
   const hours = barber
     ? getHoursForDate(barber, date)
-    : (SHOP_HOURS[weekdayOfDate(date)] ?? null);
+    : (getRuntimeShopHoursMap()[weekdayOfDate(date)] ??
+      SHOP_HOURS[weekdayOfDate(date)] ??
+      null);
   if (!hours) return [];
   const open = toMinutes(hours.open);
   const close = toMinutes(hours.close);
@@ -808,11 +839,11 @@ export function getOccupancyGrid(input: {
   const {
     date,
     appointments = [],
-    barbers = BARBERS,
     stepMinutes = OCCUPANCY_STEP_MINUTES,
     timeZone = TIMEZONE,
     calendarBlocks = CONFIG_CALENDAR_BLOCKS,
   } = input;
+  const barbers = resolveBarbersList(input.barbers);
   if (isClosedDay(date)) return [];
   const real = getRealBarbers(barbers);
   const times = listDayHourStarts(date, stepMinutes);

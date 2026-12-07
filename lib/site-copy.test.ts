@@ -24,6 +24,7 @@ import {
   CANCEL_MINUTES_BEFORE,
   CANCEL_NOTICE_IT,
   BOOKING_UI_DAYS,
+  BOOKING_HORIZON_DAYS,
   HERO_CALENDAR_DAYS,
   IS_COMING_SOON,
   NOTIFY_WHATSAPP_MESSAGE,
@@ -239,6 +240,9 @@ describe("public copy vs official identity", () => {
     expect(crm).toMatch(/Offline intera giornata/);
     expect(crm).toMatch(/Online intera giornata/);
     expect(crm).toMatch(/Impossibile rimettere online/);
+    expect(crm).toMatch(/setOfflineForBarbers/);
+    expect(crm).toMatch(/Offline entrambi|Offline Tutti|Offline \$\{bothLabel/);
+    expect(crm).toMatch(/operator-offline-btn|Offline giornata/);
     expect(crm).not.toMatch(/Davide Offline/);
     expect(crm).toMatch(/Da confermare/);
     expect(crm).toMatch(/Scegli orario/);
@@ -259,11 +263,18 @@ describe("public copy vs official identity", () => {
     expect(IS_COMING_SOON).toBe(false);
     expect(NOTIFY_WHATSAPP_MESSAGE).toMatch(/avvisato all'apertura/i);
     const coming = readFileSync(join(process.cwd(), "components/site/ComingSoon.tsx"), "utf8");
-    expect(coming).toMatch(/OpeningCountdown/);
-    expect(coming).toMatch(/Avvisami su WhatsApp/);
+    expect(coming).toMatch(/showMovedNotice/);
+    expect(coming).toMatch(/Nuovo sito disponibile/);
+    expect(coming).toMatch(/CANONICAL_SITE_HOST/);
+    expect(coming).toMatch(/CANONICAL_SITE_URL/);
+    expect(coming).toMatch(/coming-soon-page/);
     const page = readFileSync(join(process.cwd(), "app/page.tsx"), "utf8");
     expect(page).toMatch(/IS_COMING_SOON/);
     expect(page).toMatch(/ComingSoon/);
+    expect(page).toMatch(/isCanonicalHost/);
+    const mw = readFileSync(join(process.cwd(), "middleware.ts"), "utf8");
+    expect(mw).toMatch(/isCanonicalHost/);
+    expect(mw).toMatch(/308/);
     expect(page).toMatch(/LandingSections/);
     expect(page).toMatch(/Hero/);
     expect(page).toMatch(/ScissorsIntro/);
@@ -460,7 +471,7 @@ describe("public copy vs official identity", () => {
     expect(contact).toMatch(/Raggiungimi ora su Google Maps/);
     expect(contact).toMatch(/Scrivici su WhatsApp/);
     expect(contact).toMatch(/getWhatsAppUrl/);
-    expect(contact).toMatch(/SITE\.hours/);
+    expect(contact).toMatch(/ShopHoursDisplay/);
     const chrome = readFileSync(join(process.cwd(), "components/site/Chrome.tsx"), "utf8");
     expect(chrome).not.toMatch(/SITE_PDFS\.logo/);
     expect(chrome).not.toMatch(/SITE_PDFS\.hoursPanel/);
@@ -507,9 +518,12 @@ describe("public copy vs official identity", () => {
 
   it("does not cap total bookings — wizard shows many open days", () => {
     expect(BOOKING_UI_DAYS).toBeGreaterThan(16);
+    expect(BOOKING_HORIZON_DAYS).toBeGreaterThanOrEqual(BOOKING_UI_DAYS);
     expect(HERO_CALENDAR_DAYS).toBeGreaterThanOrEqual(12);
     const wizard = readFileSync(join(process.cwd(), "components/booking/FreshaBookingFlow.tsx"), "utf8");
     expect(wizard).toMatch(/BOOKING_UI_DAYS/);
+    expect(wizard).toMatch(/BOOKING_HORIZON_DAYS/);
+    expect(wizard).toMatch(/getLastBookableDate|listBookableDates/);
     expect(wizard).toMatch(/Prenota già ora/);
     const crm = readFileSync(join(process.cwd(), "app/api/admin/crm/route.ts"), "utf8");
     expect(crm).toMatch(/fetchAllPages/);

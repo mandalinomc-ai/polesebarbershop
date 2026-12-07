@@ -15,6 +15,7 @@ import {
   loadDayAppointments,
 } from "@/lib/appointments";
 import { getBarber } from "@/lib/catalog";
+import { ensureRuntimeBarbers } from "@/lib/runtime-barbers";
 import { resolveRuntimeServices } from "@/lib/runtime-catalog";
 import { resolveEffectiveServiceDuration } from "@/lib/booking";
 import { loadMergedCalendarBlocks } from "@/lib/calendar-blocks-db";
@@ -61,7 +62,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: flattenZodError(parsed.error) }, { status: 400 });
   }
   const body = parsed.data;
-  if (!getBarber(body.barberId)) {
+  const runtimeBarbers = await ensureRuntimeBarbers();
+  if (!getBarber(body.barberId, runtimeBarbers)) {
     return NextResponse.json({ error: "Barbiere non valido." }, { status: 400 });
   }
 
@@ -110,6 +112,7 @@ export async function GET(request: Request) {
         barberId: body.barberId,
         durationMinutes: duration,
         appointments,
+        barbers: runtimeBarbers,
         now: new Date(),
         fromDate: date,
         minNoticeMinutes: 0,
@@ -145,6 +148,7 @@ export async function GET(request: Request) {
         barberId: body.barberId,
         durationMinutes: duration,
         appointments,
+        barbers: runtimeBarbers,
         now: new Date(0),
         minNoticeMinutes: 0,
         calendarBlocks,
@@ -200,6 +204,7 @@ export async function GET(request: Request) {
       barberId: body.barberId,
       durationMinutes: duration,
       appointments,
+      barbers: runtimeBarbers,
       minNoticeMinutes: 0,
       now: new Date(0),
       fullSearch: true,
