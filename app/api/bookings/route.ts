@@ -69,7 +69,7 @@ export async function POST(request: Request) {
   }
 
   // Server resolves duration/price from catalog (+ DB overlays). Never trust client minutes/€.
-  await ensureRuntimeBarbers();
+  const runtimeBarbers = await ensureRuntimeBarbers();
   const services = await resolveRuntimeServices(body.serviceIds);
   if (!services) return NextResponse.json({ error: "Seleziona almeno un servizio valido." }, { status: 400 });
   const blockReason = onlineBookingBlockReason(services);
@@ -122,6 +122,7 @@ export async function POST(request: Request) {
     barberId: body.barberId,
     durationMinutes: occupancyDuration,
     appointments: dayAppointments,
+    barbers: runtimeBarbers,
     fullSearch: true,
     optimizationMode: "FLEXIBLE",
     calendarBlocks,

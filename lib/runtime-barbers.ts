@@ -66,8 +66,8 @@ function mergeBarbers(rows: BarberDbRow[]): Barber[] {
       });
       continue;
     }
-    if (row.id === "davide" && row.active === false) {
-      byId.delete("davide");
+    if ((row.id === "davide" || row.id === "francesco") && row.active === false) {
+      byId.delete(row.id);
       continue;
     }
     byId.set(row.id, rowToBarber(row));
@@ -96,6 +96,66 @@ async function fetchDbBarbers(): Promise<BarberDbRow[]> {
   return data as BarberDbRow[];
 }
 
+/**
+ * One-shot: the second chair was created as `francesco` but is Zair.
+ * Promote to id `zair`, migrate FK rows, archive francesco. Idempotent.
+ */
+export async function migrateFrancescoToZair(): Promise<{
+  migrated: boolean;
+  reason: string;
+}> {
+  if (!isSupabaseConfigured()) return { migrated: false, reason: "no-db" };
+  const db = getSupabaseAdmin();
+  if (!db) return { migrated: false, reason: "no-db" };
+
+  const { data: zair } = await db.from("barbers").select("id, active").eq("id", "zair").maybeSingle();
+  const { data: francesco } = await db
+    .from("barbers")
+    .select("id, name, title, active, sort_order")
+    .eq("id", "francesco")
+    .maybeSingle();
+
+  if (zair) {
+    if (francesco && francesco.active !== false) {
+      await db
+        .from("barbers")
+        .update({ active: false, title: "Archiviato" })
+        .eq("id", "francesco");
+      invalidateRuntimeBarbersCache();
+      return { migrated: true, reason: "archived-francesco-zair-exists" };
+    }
+    return { migrated: false, reason: "zair-already-present" };
+  }
+  if (!francesco) return { migrated: false, reason: "no-francesco" };
+
+  const title =
+    (francesco.title && !/francesco/i.test(francesco.title)
+      ? francesco.title
+      : `Barber · ${SITE.name}`
+    ).trim() || `Barber · ${SITE.name}`;
+
+  const { error: insertErr } = await db.from("barbers").insert({
+    id: "zair",
+    name: "Zair",
+    title,
+    active: francesco.active !== false,
+    sort_order: francesco.sort_order ?? 12,
+  });
+  if (insertErr) return { migrated: false, reason: insertErr.message };
+
+  await db.from("calendar_blocks").update({ barber_id: "zair" }).eq("barber_id", "francesco");
+  await db.from("appointments").update({ barber_id: "zair" }).eq("barber_id", "francesco");
+  await db
+    .from("barbers")
+    .update({ active: false, title: "Archiviato", name: "Francesco" })
+    .eq("id", "francesco");
+
+  invalidateRuntimeBarbersCache();
+  return { migrated: true, reason: "francesco-to-zair" };
+}
+
+let francescoMigrateAttempted = false;
+
 /** Seed + DB barbers. Sets sync overlay for getBarber/getRealBarbers. */
 export async function loadRuntimeBarbers(opts?: {
   includeInactive?: boolean;
@@ -105,6 +165,14 @@ export async function loadRuntimeBarbers(opts?: {
     return opts?.includeInactive
       ? cache.barbers
       : cache.barbers.filter((b) => b.virtual || b.active !== false);
+  }
+  if (!francescoMigrateAttempted) {
+    francescoMigrateAttempted = true;
+    try {
+      await migrateFrancescoToZair();
+    } catch {
+      /* non-fatal — roster still loads */
+    }
   }
   const rows = await fetchDbBarbers();
   const merged = mergeBarbers(rows);

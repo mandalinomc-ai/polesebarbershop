@@ -59,12 +59,14 @@ export async function POST(request: Request) {
   }
   const parsed = walkInWithOverride.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: flattenZodError(parsed.error) }, { status: 400 });
-  await ensureRuntimeBarbers();
+  const runtimeBarbers = await ensureRuntimeBarbers();
   const body = parsed.data;
   const services = await resolveRuntimeServices(body.serviceIds);
   if (!services) return NextResponse.json({ error: "Servizi non validi." }, { status: 400 });
   const barber = getBarber(body.barberId);
-  if (!barber || barber.virtual) return NextResponse.json({ error: "Seleziona Felice." }, { status: 400 });
+  if (!barber || barber.virtual) {
+    return NextResponse.json({ error: "Seleziona un barbiere valido." }, { status: 400 });
+  }
   const totals = totalsForServices(services);
   const durationOverride = body.durationOverrideMin ?? null;
   const resolved = resolveEffectiveServiceDuration({
@@ -136,6 +138,7 @@ export async function POST(request: Request) {
     barberId: body.barberId,
     durationMinutes: occupancyDuration,
     appointments: dayAppointments,
+    barbers: runtimeBarbers,
     minNoticeMinutes: 0,
     now: new Date(0),
     fullSearch: true,

@@ -343,7 +343,7 @@ async function notifyClientOfStaffReschedule(
 
 export async function PATCH(request: Request) {
   if (!(await isAdminRequest())) return NextResponse.json({ error: "Non autorizzato." }, { status: 401 });
-  await ensureRuntimeBarbers();
+  const runtimeBarbers = await ensureRuntimeBarbers();
   if (!isSupabaseConfigured()) return NextResponse.json({ error: SUPABASE_MISSING_IT }, { status: 503 });
   let raw: unknown;
   try {
@@ -415,6 +415,7 @@ export async function PATCH(request: Request) {
         barberId: targetBarber,
         durationMinutes: occupancyDuration,
         appointments: dayAppointments,
+        barbers: runtimeBarbers,
         minNoticeMinutes: 0,
         now: new Date(0),
         fullSearch: true,
@@ -469,6 +470,7 @@ export async function PATCH(request: Request) {
           barberId: targetBarber,
           durationMinutes: occupancyDuration,
           appointments: dayAppointments,
+          barbers: runtimeBarbers,
           minNoticeMinutes: 0,
           now: new Date(0),
           fullSearch: true,

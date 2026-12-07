@@ -3,6 +3,7 @@ import {
   BARBERS,
   type Barber,
   getRealBarbers,
+  resolveBarbersList,
   SHOP_HOURS,
   type DayHours,
 } from "./catalog";
@@ -503,7 +504,6 @@ export function getScheduleSlots(input: GetAvailableSlotsInput): ScheduleSlot[] 
     barberId,
     durationMinutes,
     appointments = [],
-    barbers = BARBERS,
     now = new Date(),
     minNoticeMinutes = MIN_NOTICE_MINUTES,
     slotStepMinutes = SLOT_INTERVAL_MINUTES,
@@ -513,6 +513,9 @@ export function getScheduleSlots(input: GetAvailableSlotsInput): ScheduleSlot[] 
     fullSearch = false,
     calendarBlocks = CONFIG_CALENDAR_BLOCKS,
   } = input;
+  // Prefer explicit list; otherwise runtime DB overlay (Zair etc.); else seed.
+  // Never default to seed BARBERS when overlay is loaded — that hid extra staff.
+  const barbers = resolveBarbersList(input.barbers);
 
   const displayIntervalMinutes =
     input.displayIntervalMinutes !== undefined
@@ -714,8 +717,9 @@ export function findBestAvailability(input: {
   // Rank using the assigned barber's free windows (anyone → per-slot barber).
   let best: { slot: Slot; rank: SlotRank; score: number } | null = null;
   for (const slot of slots) {
+    const roster = resolveBarbersList(input.barbers);
     const hours = getHoursForDate(
-      (input.barbers ?? BARBERS).find((b) => b.id === slot.barberId) ??
+      roster.find((b) => b.id === slot.barberId) ??
         BARBERS.find((b) => b.id === slot.barberId)!,
       input.date,
     );
@@ -835,11 +839,11 @@ export function getOccupancyGrid(input: {
   const {
     date,
     appointments = [],
-    barbers = BARBERS,
     stepMinutes = OCCUPANCY_STEP_MINUTES,
     timeZone = TIMEZONE,
     calendarBlocks = CONFIG_CALENDAR_BLOCKS,
   } = input;
+  const barbers = resolveBarbersList(input.barbers);
   if (isClosedDay(date)) return [];
   const real = getRealBarbers(barbers);
   const times = listDayHourStarts(date, stepMinutes);

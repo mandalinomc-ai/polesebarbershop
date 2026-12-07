@@ -123,13 +123,13 @@ export async function GET(request: Request) {
   }
 
   // Parallel: shop hours (TTL cache), barbers, services — no invalidate-on-read.
-  const [, , services] = await Promise.all([
+  const [, runtimeBarbers, services] = await Promise.all([
     loadShopHours(),
     ensureRuntimeBarbers(),
     resolveRuntimeServices(parsed.data.serviceIds),
   ]);
 
-  if (!getBarber(barberId)) {
+  if (!getBarber(barberId, runtimeBarbers)) {
     return NextResponse.json({ error: "Barbiere non valido." }, { status: 400 });
   }
   if (!services) {
@@ -236,6 +236,7 @@ export async function GET(request: Request) {
     barberId,
     durationMinutes,
     appointments,
+    barbers: runtimeBarbers,
     fullSearch: false as const,
     optimizationMode: "FLEXIBLE" as const,
     displayIntervalMinutes: onlineDisplayIntervalForDuration(durationMinutes),
