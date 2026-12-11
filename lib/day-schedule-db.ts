@@ -180,5 +180,9 @@ export async function clearDaySchedule(
         : error.message || "Impossibile ripristinare il giorno.",
     };
   }
+  // Also drop date-specific lunch / "nessuna pausa" markers.
+  const { clearDayLunchBreak } = await import("@/lib/calendar-blocks-db");
+  const lunch = await clearDayLunchBreak(date);
+  if (!lunch.ok) return lunch;
   return { ok: true };
 }

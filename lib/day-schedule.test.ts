@@ -7,6 +7,12 @@ import {
   templateHoursForDate,
 } from "@/lib/day-schedule";
 import { getAvailableSlots, isClosedDay } from "@/lib/availability";
+import {
+  CONFIG_CALENDAR_BLOCKS,
+  SUPPRESS_WEEKDAY_LUNCH_LABEL,
+  blocksForDate,
+  busyMinutesFromBlocks,
+} from "@/lib/booking/calendar-blocks";
 
 const FELICE = BARBERS.find((b) => b.id === "felice")!;
 const SECOND = {
@@ -101,5 +107,41 @@ describe("day schedule overrides", () => {
     });
     expect(slotsF.length).toBeGreaterThan(0);
     expect(slotsM.length).toBeGreaterThan(0);
+  });
+
+  it("date lunch overrides weekly lunch; suppress removes it", () => {
+    const tuesday = "2026-09-22";
+    const weekly = busyMinutesFromBlocks(tuesday, CONFIG_CALENDAR_BLOCKS, "felice");
+    expect(weekly.some((b) => b.startMin === 13 * 60)).toBe(true);
+
+    const customLunch = [
+      ...CONFIG_CALENDAR_BLOCKS,
+      {
+        id: "lunch-custom",
+        date: tuesday,
+        start: "12:30",
+        end: "13:30",
+        kind: "lunch" as const,
+        label: "Pausa pranzo",
+      },
+    ];
+    const custom = busyMinutesFromBlocks(tuesday, customLunch, "felice");
+    expect(custom).toEqual([{ startMin: 12 * 60 + 30, endMin: 13 * 60 + 30 }]);
+
+    const suppressed = [
+      ...CONFIG_CALENDAR_BLOCKS,
+      {
+        id: "no-lunch",
+        date: tuesday,
+        start: "00:00",
+        end: "00:01",
+        kind: "custom" as const,
+        label: SUPPRESS_WEEKDAY_LUNCH_LABEL,
+      },
+    ];
+    expect(blocksForDate(tuesday, suppressed, "felice").some((b) => b.kind === "lunch")).toBe(
+      false,
+    );
+    expect(busyMinutesFromBlocks(tuesday, suppressed, "felice")).toEqual([]);
   });
 });

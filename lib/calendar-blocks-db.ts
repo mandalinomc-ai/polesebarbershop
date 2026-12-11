@@ -4,6 +4,8 @@
  */
 import {
   CONFIG_CALENDAR_BLOCKS,
+  SUPPRESS_WEEKDAY_LUNCH_LABEL,
+  isLunchBlock,
   type CalendarBlock,
 } from "@/lib/booking/calendar-blocks";
 import {
@@ -13,7 +15,16 @@ import {
   shopHoursForDate,
 } from "@/lib/operator-offline";
 import { loadDayScheduleMap } from "@/lib/day-schedule-db";
+import { weekdayOfIsoDate } from "@/lib/day-schedule";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
+
+export type DayLunchState = {
+  enabled: boolean;
+  start: string;
+  end: string;
+  /** True when a date-specific lunch / suppress row exists in DB. */
+  customized: boolean;
+};
 
 type BlockRow = {
   id: string;
@@ -129,6 +140,96 @@ export async function deleteCalendarBlock(
   const { error } = await db.from("calendar_blocks").delete().eq("id", id);
   if (error) return { ok: false, error: error.message || "Eliminazione non riuscita." };
   return { ok: true };
+}
+
+function isDayLunchManagedBlock(b: CalendarBlock, date: string): boolean {
+  if (b.date !== date) return false;
+  return isLunchBlock(b) || b.label === SUPPRESS_WEEKDAY_LUNCH_LABEL;
+}
+
+/** Default lunch for editor: DB date row, else weekly CONFIG (13–14 on open weekdays). */
+export async function getDayLunchState(date: string): Promise<DayLunchState> {
+  const defaults = { enabled: false, start: "13:00", end: "14:00", customized: false };
+  const wd = weekdayOfIsoDate(date);
+  const weekly = CONFIG_CALENDAR_BLOCKS.find((b) => b.weekday === wd && isLunchBlock(b));
+  if (weekly) {
+    defaults.enabled = true;
+    defaults.start = weekly.start;
+    defaults.end = weekly.end;
+  }
+  const blocks = await listDbCalendarBlocks();
+  const day = blocks.filter((b) => isDayLunchManagedBlock(b, date));
+  if (!day.length) return defaults;
+  const lunch = day.find((b) => isLunchBlock(b));
+  if (lunch) {
+    return { enabled: true, start: lunch.start, end: lunch.end, customized: true };
+  }
+  if (day.some((b) => b.label === SUPPRESS_WEEKDAY_LUNCH_LABEL)) {
+    return { enabled: false, start: defaults.start, end: defaults.end, customized: true };
+  }
+  return defaults;
+}
+
+async function clearDayLunchManagedBlocks(date: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const blocks = await listDbCalendarBlocks();
+  for (const b of blocks.filter((x) => isDayLunchManagedBlock(x, date))) {
+    const del = await deleteCalendarBlock(b.id);
+    if (!del.ok) return del;
+  }
+  return { ok: true };
+}
+
+/**
+ * Persist lunch for one civil date (all chairs).
+ * enabled=true → date lunch block (overrides weekly CONFIG).
+ * enabled=false → suppress weekly lunch for that date only.
+ */
+export async function setDayLunchBreak(input: {
+  date: string;
+  enabled: boolean;
+  start?: string;
+  end?: string;
+}): Promise<{ ok: true; lunch: DayLunchState } | { ok: false; error: string }> {
+  const cleared = await clearDayLunchManagedBlocks(input.date);
+  if (!cleared.ok) return cleared;
+
+  if (input.enabled) {
+    const start = (input.start || "13:00").slice(0, 5);
+    const end = (input.end || "14:00").slice(0, 5);
+    if (!(end > start)) {
+      return { ok: false, error: "La pausa pranzo deve avere fine dopo l'inizio." };
+    }
+    const inserted = await insertCalendarBlock({
+      date: input.date,
+      start,
+      end,
+      barberId: null,
+      label: "Pausa pranzo",
+      kind: "lunch",
+    });
+    if (!inserted.ok) return inserted;
+    return { ok: true, lunch: { enabled: true, start, end, customized: true } };
+  }
+
+  const marker = await insertCalendarBlock({
+    date: input.date,
+    start: "00:00",
+    end: "00:01",
+    barberId: null,
+    label: SUPPRESS_WEEKDAY_LUNCH_LABEL,
+    kind: "custom",
+  });
+  if (!marker.ok) return marker;
+  return {
+    ok: true,
+    lunch: { enabled: false, start: input.start || "13:00", end: input.end || "14:00", customized: true },
+  };
+}
+
+export async function clearDayLunchBreak(
+  date: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  return clearDayLunchManagedBlocks(date);
 }
 
 /**
