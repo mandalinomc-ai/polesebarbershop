@@ -18,6 +18,7 @@ import { getBarber } from "@/lib/catalog";
 import { resolveRuntimeServices } from "@/lib/runtime-catalog";
 import { resolveEffectiveServiceDuration } from "@/lib/booking";
 import { loadMergedCalendarBlocks } from "@/lib/calendar-blocks-db";
+import { loadDayScheduleMap } from "@/lib/day-schedule-db";
 import { z } from "zod";
 import { flattenZodError } from "@/lib/validations";
 
@@ -98,10 +99,15 @@ export async function GET(request: Request) {
   const date = body.date || getFirstBookableDate();
   const wantFillGaps = body.fillGaps === "1" || body.fillGaps === "true";
   const calendarBlocks = await loadMergedCalendarBlocks();
+  const rangeEndForSchedules = formatWallDate(new Date(Date.now() + 21 * 86400000));
+  const daySchedules = await loadDayScheduleMap({
+    from: date,
+    to: body.mode === "first" ? rangeEndForSchedules : date,
+  });
 
   try {
     if (body.mode === "first") {
-      const rangeEnd = formatWallDate(new Date(Date.now() + 21 * 86400000));
+      const rangeEnd = rangeEndForSchedules;
       let appointments = await loadAppointmentsBetween(date, rangeEnd);
       if (body.excludeId) {
         appointments = appointments.filter((a) => a.id !== body.excludeId);
@@ -114,6 +120,7 @@ export async function GET(request: Request) {
         fromDate: date,
         minNoticeMinutes: 0,
         calendarBlocks,
+        daySchedules,
       });
       if (!slot) {
         return NextResponse.json({ ok: true, slot: null, message: "Nessuna disponibilità nei prossimi giorni." });
@@ -148,6 +155,7 @@ export async function GET(request: Request) {
         now: new Date(0),
         minNoticeMinutes: 0,
         calendarBlocks,
+        daySchedules,
       });
       if (!best) {
         return NextResponse.json({
@@ -167,6 +175,7 @@ export async function GET(request: Request) {
             barberId: best.slot.barberId,
             durationMinutes: duration,
             appointments,
+            daySchedules,
           }).slice(0, 5)
         : undefined;
       return NextResponse.json({
@@ -204,6 +213,7 @@ export async function GET(request: Request) {
       now: new Date(0),
       fullSearch: true,
       calendarBlocks,
+      daySchedules,
     });
     const fillGaps = wantFillGaps
       ? suggestFillGapsForDay({
@@ -211,6 +221,7 @@ export async function GET(request: Request) {
           barberId: body.barberId === "anyone" ? "felice" : body.barberId,
           durationMinutes: duration,
           appointments,
+          daySchedules,
         }).slice(0, 5)
       : undefined;
     return NextResponse.json({

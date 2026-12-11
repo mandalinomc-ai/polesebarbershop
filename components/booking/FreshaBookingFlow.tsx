@@ -100,7 +100,7 @@ export function FreshaBookingFlow({
     getRealBarbers().map((b) => ({ id: b.id, name: b.name, title: b.title })),
   );
   const firstBookable = useMemo(() => getFirstBookableDate(), []);
-  const days = useMemo(() => listOpenDayChips(BOOKING_UI_DAYS), []);
+  const [days, setDays] = useState(() => listOpenDayChips(BOOKING_UI_DAYS));
   const [date, setDate] = useState(days[0]?.date || firstBookable);
   const [month, setMonth] = useState(startOfMonth(days[0]?.date || firstBookable));
   const [slots, setSlots] = useState<ApiSlot[]>([]);
@@ -174,6 +174,32 @@ export function FreshaBookingFlow({
         );
       } catch {
         /* keep seed barbers */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/open-days?count=${BOOKING_UI_DAYS}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          days?: { date: string; dow: string; day: string }[];
+        };
+        if (cancelled || !json.days?.length) return;
+        setDays(json.days);
+        setDate((curr) =>
+          json.days!.some((d) => d.date === curr) ? curr : json.days![0]!.date,
+        );
+        setMonth(startOfMonth(json.days[0]!.date));
+      } catch {
+        /* keep template open days */
       }
     })();
     return () => {

@@ -12,6 +12,7 @@ import {
   OPERATOR_OFFLINE_LABEL,
   shopHoursForDate,
 } from "@/lib/operator-offline";
+import { loadDayScheduleMap } from "@/lib/day-schedule-db";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 
 type BlockRow = {
@@ -149,9 +150,14 @@ export async function setOperatorOfflineDay(input: {
   if (!isRealOperatorId(input.barberId)) {
     return { ok: false, error: "Seleziona un barbiere reale." };
   }
-  const hours = shopHoursForDate(input.date);
+  const daySchedules = await loadDayScheduleMap({ date: input.date });
+  const hours = shopHoursForDate(input.date, daySchedules, input.barberId);
   if (!hours) {
-    return { ok: false, error: "Il salone è chiuso in questa data." };
+    return {
+      ok: false,
+      error:
+        "Nessun orario per questo barbiere in questa data. Imposta i turni dal calendario Orari.",
+    };
   }
   if (!isSupabaseConfigured()) {
     return { ok: false, error: "Database non collegato." };

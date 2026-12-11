@@ -20,8 +20,8 @@ function toOverlay(rows: StaffRow[]): Barber[] {
     ...real,
     {
       id: "anyone",
-      name: "Felice",
-      title: "Poltrona di Felice",
+      name: real.length > 1 ? "Chiunque" : real[0]?.name || "Felice",
+      title: real.length > 1 ? "Primo disponibile" : "Poltrona di Felice",
       virtual: true,
       hours: SHOP_HOURS,
       active: true,
