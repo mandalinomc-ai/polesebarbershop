@@ -2096,6 +2096,21 @@ body:has(#booking-wizard:focus-within) .fab-stack {
 .hours-cal-editor .crm-inline-form {
   margin-top: 1rem;
 }
+.hours-cal-day-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.75rem 0 1rem;
+}
+.hours-cal-lunch {
+  border: 1px solid var(--line);
+  padding: 0.85rem;
+  margin-top: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
 .offline-day-btn.is-off {
   background: var(--ink);
   color: var(--white);

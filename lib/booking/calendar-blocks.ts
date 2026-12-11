@@ -30,6 +30,13 @@ export const CONFIG_CALENDAR_BLOCKS: CalendarBlock[] = [
   { id: "lunch-sat", weekday: 6, start: "13:00", end: "14:00", kind: "lunch", label: "Pausa pranzo" },
 ];
 
+/** Marker label: day editor disabled lunch → skip weekly CONFIG lunch for that date. */
+export const SUPPRESS_WEEKDAY_LUNCH_LABEL = "Nessuna pausa pranzo";
+
+export function isLunchBlock(b: Pick<CalendarBlock, "kind" | "label">): boolean {
+  return b.kind === "lunch" || b.label === "Pausa pranzo";
+}
+
 export function blocksForDate(
   date: string,
   blocks: CalendarBlock[] = CONFIG_CALENDAR_BLOCKS,
@@ -43,11 +50,26 @@ export function blocksForDate(
     };
   })();
 
-  return blocks.filter((b) => {
+  const matching = blocks.filter((b) => {
     if (b.barberId && barberId && b.barberId !== barberId) return false;
     if (b.date) return b.date === date;
     if (b.weekday != null) return b.weekday === weekday;
     return false;
+  });
+
+  const hasDateLunch = matching.some((b) => b.date === date && isLunchBlock(b));
+  const suppressWeekdayLunch = matching.some(
+    (b) => b.date === date && b.label === SUPPRESS_WEEKDAY_LUNCH_LABEL,
+  );
+
+  return matching.filter((b) => {
+    // Marker never occupies a chair.
+    if (b.label === SUPPRESS_WEEKDAY_LUNCH_LABEL) return false;
+    // Date-specific lunch (or explicit "no lunch") wins over weekly CONFIG lunch.
+    if ((hasDateLunch || suppressWeekdayLunch) && b.weekday != null && isLunchBlock(b)) {
+      return false;
+    }
+    return true;
   });
 }
 

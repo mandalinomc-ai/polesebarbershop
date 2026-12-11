@@ -11,6 +11,7 @@ import {
   templateHoursForDate,
 } from "@/lib/day-schedule";
 import { buildDayScheduleMap } from "@/lib/day-schedule";
+import { getDayLunchState, setDayLunchBreak } from "@/lib/calendar-blocks-db";
 import { ensureRuntimeBarbers } from "@/lib/runtime-barbers";
 import { revalidateBookingPaths } from "@/lib/revalidate-booking";
 import { flattenZodError } from "@/lib/validations";
@@ -19,6 +20,14 @@ import { formatItalianDate, monthCalendarWeeks, startOfMonth } from "@/lib/avail
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+const lunchSchema = z
+  .object({
+    enabled: z.boolean(),
+    start: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+    end: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  })
+  .optional();
 
 const saveSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -32,6 +41,9 @@ const saveSchema = z.object({
       }),
     )
     .min(1),
+  lunch: lunchSchema,
+  /** Convenience: force all operators offline for the day. */
+  offlineDay: z.boolean().optional(),
 });
 
 const clearSchema = z.object({
@@ -53,12 +65,17 @@ export async function GET(request: Request) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     const overrides = await listDayScheduleOverrides({ date });
     const map = buildDayScheduleMap(overrides);
+    const shifts = defaultEditorShifts(date, barbers, map);
+    const lunch = await getDayLunchState(date);
+    const offlineDay = shifts.length > 0 && shifts.every((s) => !s.working);
     return NextResponse.json({
       date,
       template: templateHoursForDate(date),
-      hasOverride: overrides.length > 0,
+      hasOverride: overrides.length > 0 || lunch.customized,
       overrides,
-      shifts: defaultEditorShifts(date, barbers, map),
+      shifts,
+      lunch,
+      offlineDay,
     });
   }
 
@@ -126,12 +143,41 @@ export async function PUT(request: Request) {
   if (!parsed.success) {
     return NextResponse.json({ error: flattenZodError(parsed.error) }, { status: 400 });
   }
-  const result = await saveDaySchedule(parsed.data.date, parsed.data.shifts);
+
+  const shifts = parsed.data.offlineDay
+    ? parsed.data.shifts.map((s) => ({ ...s, working: false as const }))
+    : parsed.data.shifts;
+
+  const result = await saveDaySchedule(parsed.data.date, shifts);
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 503 });
+
+  const anyoneWorking = shifts.some((s) => s.working);
+  let lunch = await getDayLunchState(parsed.data.date);
+  if (parsed.data.lunch) {
+    const lunchResult = await setDayLunchBreak({
+      date: parsed.data.date,
+      enabled: anyoneWorking ? parsed.data.lunch.enabled : false,
+      start: parsed.data.lunch.start,
+      end: parsed.data.lunch.end,
+    });
+    if (!lunchResult.ok) return NextResponse.json({ error: lunchResult.error }, { status: 503 });
+    lunch = lunchResult.lunch;
+  } else if (!anyoneWorking) {
+    // Offline giornata: no lunch needed that day.
+    const lunchResult = await setDayLunchBreak({
+      date: parsed.data.date,
+      enabled: false,
+    });
+    if (!lunchResult.ok) return NextResponse.json({ error: lunchResult.error }, { status: 503 });
+    lunch = lunchResult.lunch;
+  }
+
   revalidateBookingPaths();
   return NextResponse.json({
     ok: true,
     date: parsed.data.date,
     overrides: result.overrides,
+    lunch,
+    offlineDay: !anyoneWorking,
   });
 }

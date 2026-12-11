@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addMonths, formatItalianDate, formatItalianMonth, startOfMonth } from "@/lib/availability";
 
@@ -19,7 +19,13 @@ type ShiftDraft = {
   close: string;
 };
 
-/** Calendario orari: doppio click sul giorno → modifica turni/operatori solo per quella data. */
+type LunchDraft = {
+  enabled: boolean;
+  start: string;
+  end: string;
+};
+
+/** Calendario orari: doppio click sul giorno → turni, pausa pranzo, offline giornata. */
 export function HoursCalendarPanel() {
   const [month, setMonth] = useState(() => startOfMonth(new Date().toISOString().slice(0, 10)));
   const [weeks, setWeeks] = useState<CalCell[][]>([]);
@@ -28,9 +34,20 @@ export function HoursCalendarPanel() {
   const [okMsg, setOkMsg] = useState("");
   const [editorDate, setEditorDate] = useState<string | null>(null);
   const [shifts, setShifts] = useState<ShiftDraft[]>([]);
+  const [lunch, setLunch] = useState<LunchDraft>({
+    enabled: true,
+    start: "13:00",
+    end: "14:00",
+  });
   const [hasOverride, setHasOverride] = useState(false);
   const [busy, setBusy] = useState(false);
   const [lastClick, setLastClick] = useState<{ date: string; at: number } | null>(null);
+
+  const offlineDay = useMemo(
+    () => shifts.length > 0 && shifts.every((s) => !s.working),
+    [shifts],
+  );
+  const anyoneWorking = useMemo(() => shifts.some((s) => s.working), [shifts]);
 
   const loadMonth = useCallback(async (m: string) => {
     setLoading(true);
@@ -72,6 +89,7 @@ export function HoursCalendarPanel() {
       const json = (await res.json()) as {
         shifts?: ShiftDraft[];
         hasOverride?: boolean;
+        lunch?: LunchDraft;
         error?: string;
       };
       if (!res.ok) {
@@ -81,6 +99,11 @@ export function HoursCalendarPanel() {
       setEditorDate(date);
       setShifts(json.shifts || []);
       setHasOverride(Boolean(json.hasOverride));
+      setLunch({
+        enabled: json.lunch?.enabled ?? true,
+        start: json.lunch?.start || "13:00",
+        end: json.lunch?.end || "14:00",
+      });
     } catch {
       setError("Connessione non disponibile.");
     } finally {
@@ -98,31 +121,79 @@ export function HoursCalendarPanel() {
     setLastClick({ date, at: now });
   }
 
-  async function save() {
+  function setOfflineDay(offline: boolean) {
+    setShifts((curr) =>
+      curr.map((row) => ({
+        ...row,
+        working: !offline,
+      })),
+    );
+    if (offline) {
+      setLunch((l) => ({ ...l, enabled: false }));
+    } else {
+      setLunch((l) => ({ ...l, enabled: true }));
+    }
+  }
+
+  async function save(opts?: { offlineDay?: boolean }) {
     if (!editorDate) return;
     setBusy(true);
     setError("");
     setOkMsg("");
+    const forceOffline = Boolean(opts?.offlineDay);
+    const payloadShifts = forceOffline
+      ? shifts.map((s) => ({ ...s, working: false }))
+      : shifts;
+    const payloadLunch = forceOffline
+      ? { enabled: false, start: lunch.start, end: lunch.end }
+      : lunch;
     try {
       const res = await fetch("/api/admin/day-schedule", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           date: editorDate,
-          shifts: shifts.map((s) => ({
+          offlineDay: forceOffline,
+          shifts: payloadShifts.map((s) => ({
             barberId: s.barberId,
             working: s.working,
             open: s.open,
             close: s.close,
           })),
+          lunch: payloadLunch,
         }),
       });
-      const json = (await res.json()) as { error?: string };
+      const json = (await res.json()) as {
+        error?: string;
+        lunch?: LunchDraft;
+        offlineDay?: boolean;
+      };
       if (!res.ok) {
         setError(json.error || "Salvataggio fallito.");
         return;
       }
-      setOkMsg(`Orari del ${formatItalianDate(editorDate)} salvati. Vale solo per questo giorno.`);
+      if (forceOffline) {
+        setShifts((curr) => curr.map((s) => ({ ...s, working: false })));
+        setLunch((l) => ({ ...l, enabled: false }));
+        setOkMsg(
+          `${formatItalianDate(editorDate)}: salone offline tutta la giornata (non prenotabile).`,
+        );
+      } else {
+        setOkMsg(
+          `Orari del ${formatItalianDate(editorDate)} salvati` +
+            (payloadLunch.enabled
+              ? ` · pausa pranzo ${payloadLunch.start}–${payloadLunch.end}`
+              : " · senza pausa pranzo") +
+            ". Vale solo per questo giorno.",
+        );
+      }
+      if (json.lunch) {
+        setLunch({
+          enabled: json.lunch.enabled,
+          start: json.lunch.start || lunch.start,
+          end: json.lunch.end || lunch.end,
+        });
+      }
       setHasOverride(true);
       await loadMonth(month);
     } catch {
@@ -163,9 +234,8 @@ export function HoursCalendarPanel() {
       <section className="crm-card">
         <h2 className="font-serif">Orari giorno per giorno</h2>
         <p className="crm-confirm-lead">
-          Doppio click su un giorno per impostare i turni di quel giorno solo
-          (feste, domenica aperta, mezza giornata) senza cambiare la settimana tipo.
-          Scegli quali operatori lavorano e a che ora.
+          Doppio click su un giorno: apri con orari a scelta (e pausa pranzo), oppure
+          offline tutta la giornata — senza cambiare la settimana tipo.
         </p>
         <div className="hours-cal-nav">
           <button
@@ -234,62 +304,158 @@ export function HoursCalendarPanel() {
               ? "Questo giorno ha già un orario speciale (non modifica gli altri giorni)."
               : "Parti dagli orari settimanali: salva per applicare solo a questa data."}
           </p>
-          <ul className="hours-cal-shifts">
-            {shifts.map((s, idx) => (
-              <li key={s.barberId} className="hours-cal-shift">
-                <label className="hours-cal-work">
-                  <input
-                    type="checkbox"
-                    checked={s.working}
-                    onChange={(e) => {
-                      const working = e.target.checked;
-                      setShifts((curr) =>
-                        curr.map((row, i) => (i === idx ? { ...row, working } : row)),
-                      );
-                    }}
-                  />
-                  <strong>{s.name}</strong>
-                  <span>{s.working ? "In turno" : "Assente"}</span>
-                </label>
-                {s.working ? (
-                  <div className="hours-cal-times">
-                    <label>
-                      Apre
-                      <input
-                        className="input-lux"
-                        type="time"
-                        value={s.open}
-                        onChange={(e) => {
-                          const open = e.target.value.slice(0, 5);
-                          setShifts((curr) =>
-                            curr.map((row, i) => (i === idx ? { ...row, open } : row)),
-                          );
-                        }}
-                      />
-                    </label>
-                    <label>
-                      Chiude
-                      <input
-                        className="input-lux"
-                        type="time"
-                        value={s.close}
-                        onChange={(e) => {
-                          const close = e.target.value.slice(0, 5);
-                          setShifts((curr) =>
-                            curr.map((row, i) => (i === idx ? { ...row, close } : row)),
-                          );
-                        }}
-                      />
-                    </label>
-                  </div>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-          <div className="crm-inline-form">
-            <button type="button" className="btn btn-gold" disabled={busy} onClick={() => void save()}>
-              {busy ? "Salvataggio…" : "Salva solo questo giorno"}
+
+          <div className="hours-cal-day-actions">
+            <button
+              type="button"
+              className={offlineDay ? "offline-day-btn is-on" : "offline-day-btn"}
+              disabled={busy}
+              onClick={() => {
+                if (offlineDay) {
+                  setOfflineDay(false);
+                } else {
+                  setOfflineDay(true);
+                }
+              }}
+            >
+              {offlineDay ? "Riattiva apertura" : "Offline tutta la giornata"}
             </button>
+            {offlineDay ? (
+              <button
+                type="button"
+                className="btn btn-dark"
+                disabled={busy}
+                onClick={() => void save({ offlineDay: true })}
+              >
+                {busy ? "Salvataggio…" : "Conferma: non aprire"}
+              </button>
+            ) : null}
+          </div>
+          {offlineDay ? (
+            <p className="slot-status">
+              Salone chiuso / non prenotabile in questa data. Conferma per salvare, oppure
+              «Riattiva apertura» per scegliere orari e pausa pranzo.
+            </p>
+          ) : null}
+
+          {!offlineDay ? (
+            <>
+              <ul className="hours-cal-shifts">
+                {shifts.map((s, idx) => (
+                  <li key={s.barberId} className="hours-cal-shift">
+                    <label className="hours-cal-work">
+                      <input
+                        type="checkbox"
+                        checked={s.working}
+                        onChange={(e) => {
+                          const working = e.target.checked;
+                          setShifts((curr) =>
+                            curr.map((row, i) => (i === idx ? { ...row, working } : row)),
+                          );
+                        }}
+                      />
+                      <strong>{s.name}</strong>
+                      <span>{s.working ? "In turno" : "Assente"}</span>
+                    </label>
+                    {s.working ? (
+                      <div className="hours-cal-times">
+                        <label>
+                          Apre
+                          <input
+                            className="input-lux"
+                            type="time"
+                            value={s.open}
+                            onChange={(e) => {
+                              const open = e.target.value.slice(0, 5);
+                              setShifts((curr) =>
+                                curr.map((row, i) => (i === idx ? { ...row, open } : row)),
+                              );
+                            }}
+                          />
+                        </label>
+                        <label>
+                          Chiude
+                          <input
+                            className="input-lux"
+                            type="time"
+                            value={s.close}
+                            onChange={(e) => {
+                              const close = e.target.value.slice(0, 5);
+                              setShifts((curr) =>
+                                curr.map((row, i) => (i === idx ? { ...row, close } : row)),
+                              );
+                            }}
+                          />
+                        </label>
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+
+              {anyoneWorking ? (
+                <div className="hours-cal-lunch">
+                  <label className="hours-cal-work">
+                    <input
+                      type="checkbox"
+                      checked={lunch.enabled}
+                      onChange={(e) =>
+                        setLunch((l) => ({ ...l, enabled: e.target.checked }))
+                      }
+                    />
+                    <strong>Pausa pranzo</strong>
+                    <span>{lunch.enabled ? "Attiva" : "Nessuna"}</span>
+                  </label>
+                  {lunch.enabled ? (
+                    <div className="hours-cal-times">
+                      <label>
+                        Inizio pausa
+                        <input
+                          className="input-lux"
+                          type="time"
+                          value={lunch.start}
+                          onChange={(e) =>
+                            setLunch((l) => ({
+                              ...l,
+                              start: e.target.value.slice(0, 5),
+                            }))
+                          }
+                        />
+                      </label>
+                      <label>
+                        Fine pausa
+                        <input
+                          className="input-lux"
+                          type="time"
+                          value={lunch.end}
+                          onChange={(e) =>
+                            setLunch((l) => ({
+                              ...l,
+                              end: e.target.value.slice(0, 5),
+                            }))
+                          }
+                        />
+                      </label>
+                    </div>
+                  ) : (
+                    <p className="slot-status">Nessuna pausa: prenotabile in continuo negli orari scelti.</p>
+                  )}
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
+          <div className="crm-inline-form">
+            {!offlineDay ? (
+              <button
+                type="button"
+                className="btn btn-gold"
+                disabled={busy || !anyoneWorking}
+                onClick={() => void save()}
+              >
+                {busy ? "Salvataggio…" : "Salva solo questo giorno"}
+              </button>
+            ) : null}
             {hasOverride ? (
               <button
                 type="button"
