@@ -80,7 +80,14 @@ function mergeBarbers(rows: BarberDbRow[]): Barber[] {
       if (b.id === "felice") return 1;
       return a.name.localeCompare(b.name, "it");
     });
-  const anyone = byId.get(ANYONE_BARBER_ID);
+  const anyoneSeed = byId.get(ANYONE_BARBER_ID);
+  const anyone = anyoneSeed
+    ? {
+        ...anyoneSeed,
+        name: real.length > 1 ? "Chiunque" : real[0]?.name || anyoneSeed.name,
+        title: real.length > 1 ? "Primo disponibile" : anyoneSeed.title,
+      }
+    : undefined;
   return anyone ? [...real, anyone] : real;
 }
 

@@ -1976,6 +1976,7 @@ body:has(#booking-wizard:focus-within) .fab-stack {
 }
 .offline-day-bar {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
 }
@@ -1988,6 +1989,112 @@ body:has(#booking-wizard:focus-within) .fab-stack {
   font-size: 0.85rem;
   padding: 0.4rem 0.7rem;
   cursor: pointer;
+}
+.hours-cal-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.75rem 0 1rem;
+}
+.hours-cal-month {
+  font-size: 1.05rem;
+  text-transform: capitalize;
+}
+.hours-cal-weekdays,
+.hours-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+.hours-cal-weekdays {
+  margin-bottom: 0.35rem;
+}
+.hours-cal-weekdays span {
+  text-align: center;
+  font-size: 0.72rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.hours-cal-empty {
+  min-height: 3rem;
+}
+.hours-cal-day {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--white);
+  color: var(--ink);
+  min-height: 3.1rem;
+  padding: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  cursor: pointer;
+  font: inherit;
+  position: relative;
+}
+.hours-cal-day.is-closed {
+  background: #f3f1ee;
+  color: var(--muted);
+}
+.hours-cal-day.has-override {
+  border-color: var(--gold, #b08d57);
+}
+.hours-cal-day.is-armed,
+.hours-cal-day.is-selected {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.hours-cal-num {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.hours-cal-dot {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--gold, #b08d57);
+}
+.hours-cal-shifts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+.hours-cal-shift {
+  border: 1px solid var(--line);
+  padding: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.hours-cal-work {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.9rem;
+}
+.hours-cal-work span { color: var(--muted); }
+.hours-cal-times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+}
+.hours-cal-times label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.hours-cal-editor .crm-inline-form {
+  margin-top: 1rem;
 }
 .offline-day-btn.is-off {
   background: var(--ink);

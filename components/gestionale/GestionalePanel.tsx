@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import {
   BarChart3,
+  CalendarClock,
   CalendarDays,
   History,
   LayoutDashboard,
@@ -17,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { CrmNotificationBell } from "@/components/gestionale/CrmNotificationBell";
+import { HoursCalendarPanel } from "@/components/gestionale/HoursCalendarPanel";
 import { ServicesAdminPanel } from "@/components/gestionale/ServicesAdminPanel";
 import { TeamAdminPanel } from "@/components/gestionale/TeamAdminPanel";
 import { getRealBarbers, SERVICES, formatPrice, totalsForServices, setRuntimeBarbersOverlay, SHOP_HOURS, type Barber } from "@/lib/catalog";
@@ -28,6 +30,7 @@ import {
   OCCUPANCY_STEP_MINUTES,
   wallTimeToUtc,
 } from "@/lib/availability";
+import type { DayScheduleMap } from "@/lib/day-schedule";
 import { BOOKING_BUFFER_MINUTES, CONFIG_CALENDAR_BLOCKS, type CalendarBlock } from "@/lib/booking";
 import {
   formatAgendaBlockLabel,
@@ -50,7 +53,15 @@ import {
   type NotifyTemplate,
 } from "@/lib/crm-notify";
 
-type Tab = "dashboard" | "agenda" | "listino" | "team" | "clienti" | "statistiche" | "storico";
+type Tab =
+  | "dashboard"
+  | "agenda"
+  | "orari"
+  | "listino"
+  | "team"
+  | "clienti"
+  | "statistiche"
+  | "storico";
 
 type AdminAppt = {
   id: string;
@@ -107,6 +118,7 @@ type HistoryAppt = {
 const TABS: { id: Tab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "agenda", label: "Agenda", icon: CalendarDays },
+  { id: "orari", label: "Orari", icon: CalendarClock },
   { id: "listino", label: "Listino", icon: Scissors },
   { id: "team", label: "Team", icon: Users },
   { id: "clienti", label: "Clienti", icon: Users },
@@ -263,8 +275,8 @@ export function GestionalePanel() {
           })),
           {
             id: "anyone",
-            name: "Felice",
-            title: "Poltrona di Felice",
+            name: rows.length > 1 ? "Chiunque" : rows[0]?.name || "Felice",
+            title: rows.length > 1 ? "Primo disponibile" : "Poltrona di Felice",
             virtual: true,
             hours: SHOP_HOURS,
             active: true,
@@ -356,7 +368,7 @@ export function GestionalePanel() {
     }
   }, [loadAgenda, loadCrm, loadHistory]);
 
-  async function toggleOfflineDay(barberId: "felice") {
+  async function toggleOfflineDay(barberId: string) {
     if (offlineBusy) return;
     setOfflineBusy(barberId);
     setError("");
@@ -563,26 +575,30 @@ export function GestionalePanel() {
               onChange={(e) => setDate(e.target.value)}
               aria-label="Data agenda"
             />
-            <div className="offline-day-bar" aria-label="Stato giornata Felice">
-              {offlineIds.includes("felice") ? (
-                <button
-                  type="button"
-                  className="offline-day-btn is-on"
-                  disabled={offlineBusy === "felice"}
-                  onClick={() => void toggleOfflineDay("felice")}
-                >
-                  {offlineBusy === "felice" ? "…" : "Online intera giornata"}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="offline-day-btn"
-                  disabled={offlineBusy === "felice"}
-                  onClick={() => void toggleOfflineDay("felice")}
-                >
-                  {offlineBusy === "felice" ? "…" : "Offline intera giornata"}
-                </button>
-              )}
+            <div className="offline-day-bar" aria-label="Stato operatori del giorno">
+              {getRealBarbers().map((b) => {
+                const offline = offlineIds.includes(b.id);
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className={offline ? "offline-day-btn is-on" : "offline-day-btn"}
+                    disabled={offlineBusy === b.id}
+                    onClick={() => void toggleOfflineDay(b.id)}
+                    title={
+                      offline
+                        ? `${b.name} offline — clicca per rimettere online`
+                        : `${b.name} online — clicca per giornata offline`
+                    }
+                  >
+                    {offlineBusy === b.id
+                      ? "…"
+                      : offline
+                        ? `${b.name}: Online`
+                        : `${b.name}: Offline`}
+                  </button>
+                );
+              })}
             </div>
             <button
               type="button"
@@ -690,6 +706,7 @@ export function GestionalePanel() {
           />
           </>
         ) : null}
+        {tab === "orari" ? <HoursCalendarPanel /> : null}
         {tab === "listino" ? <ServicesAdminPanel /> : null}
         {tab === "team" ? <TeamAdminPanel /> : null}
         {tab === "clienti" ? (
@@ -970,12 +987,32 @@ function AgendaView({
     [agenda, date],
   );
   const [calendarBlocks, setCalendarBlocks] = useState<CalendarBlock[]>([]);
+  const [daySchedules, setDaySchedules] = useState<DayScheduleMap>({});
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const res = await fetch("/api/admin/calendar-blocks");
-      const json = (await res.json()) as { blocks?: CalendarBlock[] };
-      if (!cancelled && res.ok) setCalendarBlocks(json.blocks || []);
+      const [blocksRes, scheduleRes] = await Promise.all([
+        fetch("/api/admin/calendar-blocks"),
+        fetch(`/api/admin/day-schedule?date=${encodeURIComponent(date)}`),
+      ]);
+      const blocksJson = (await blocksRes.json()) as { blocks?: CalendarBlock[] };
+      const scheduleJson = (await scheduleRes.json()) as {
+        overrides?: { date: string; barberId: string; closed: boolean; open: string | null; close: string | null }[];
+      };
+      if (cancelled) return;
+      if (blocksRes.ok) setCalendarBlocks(blocksJson.blocks || []);
+      if (scheduleRes.ok) {
+        const map: DayScheduleMap = {};
+        for (const row of scheduleJson.overrides || []) {
+          if (!map[row.date]) map[row.date] = {};
+          map[row.date]![row.barberId] = row.closed
+            ? null
+            : row.open && row.close
+              ? { open: row.open, close: row.close }
+              : null;
+        }
+        setDaySchedules(map);
+      }
     })();
     return () => {
       cancelled = true;
@@ -987,8 +1024,9 @@ function AgendaView({
       date,
       appointments: occupying,
       calendarBlocks: [...CONFIG_CALENDAR_BLOCKS, ...dayBlocks],
+      daySchedules,
     });
-  }, [date, occupying, calendarBlocks]);
+  }, [date, occupying, calendarBlocks, daySchedules]);
   const byBarber = (id: string) => (agenda?.appointments || []).filter((a) => a.barberId === id);
   const toConfirm = (agenda?.appointments || []).filter(
     (a) => a.status === "pending" || a.barberId === "davide",

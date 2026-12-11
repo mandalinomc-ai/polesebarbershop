@@ -11,6 +11,7 @@ import { createManageToken } from "@/lib/manage-token";
 import { RATE_LIMITS, rateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { SITE, getBookingConfirmWhatsAppUrl, getCustomerConfirmMessage, getSalonToCustomerWhatsAppUrl, getSiteUrl, getIcsUidDomain } from "@/lib/site-config";
 import { loadMergedCalendarBlocks } from "@/lib/calendar-blocks-db";
+import { loadDayScheduleMap } from "@/lib/day-schedule-db";
 import { getSupabaseAdmin, isSupabaseConfigured, SUPABASE_MISSING_IT, type AppointmentRow } from "@/lib/supabase";
 import { bookingSchema, flattenZodError } from "@/lib/validations";
 import {
@@ -108,6 +109,7 @@ export async function POST(request: Request) {
 
   // Server-side revalidation: full-search free windows (not online thinning).
   const calendarBlocks = await loadMergedCalendarBlocks();
+  const daySchedules = await loadDayScheduleMap({ date: body.date });
   const slots = getAvailableSlots({
     date: body.date,
     barberId: body.barberId,
@@ -115,6 +117,7 @@ export async function POST(request: Request) {
     appointments: dayAppointments,
     fullSearch: true,
     calendarBlocks,
+    daySchedules,
   });
   const slot = findSlot(slots, startsAt);
   if (!slot) {

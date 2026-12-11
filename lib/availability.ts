@@ -3,9 +3,20 @@ import {
   BARBERS,
   type Barber,
   getRealBarbers,
+  getRuntimeBarbersOverlay,
   SHOP_HOURS,
   type DayHours,
 } from "./catalog";
+import {
+  resolveHoursForBarber,
+  resolveShopClosed,
+  type DayScheduleMap,
+} from "./day-schedule";
+
+/** Prefer explicit list, then DB overlay (team), then seed. */
+function resolveBarbers(barbers?: Barber[]): Barber[] {
+  return barbers || getRuntimeBarbersOverlay() || BARBERS;
+}
 import {
   BOOKING_BUFFER_MINUTES,
   DEFAULT_OPTIMIZATION_MODE,
@@ -142,6 +153,8 @@ export type GetAvailableSlotsInput = {
   fullSearch?: boolean;
   /** Optional calendar blocks (pause/lunch/custom). Defaults to CONFIG_CALENDAR_BLOCKS. */
   calendarBlocks?: CalendarBlock[];
+  /** Optional per-date / per-barber hour overrides (festività, mezza giornata). */
+  daySchedules?: DayScheduleMap;
 };
 
 function parseDateParts(date: string): { y: number; m: number; d: number } {
@@ -217,15 +230,22 @@ function asDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
-export function getHoursForDate(barber: Barber, date: string): DayHours {
-  return (
-    barber.hours[weekdayOfDate(date)] ?? SHOP_HOURS[weekdayOfDate(date)] ?? null
-  );
+export function getHoursForDate(
+  barber: Barber,
+  date: string,
+  daySchedules?: DayScheduleMap | null,
+): DayHours {
+  return resolveHoursForBarber(barber, date, daySchedules);
 }
 
-export function isClosedDay(date: string, barber?: Barber): boolean {
-  if (barber) return getHoursForDate(barber, date) === null;
-  return SHOP_HOURS[weekdayOfDate(date)] === null;
+export function isClosedDay(
+  date: string,
+  barber?: Barber,
+  daySchedules?: DayScheduleMap | null,
+  barbers?: Barber[],
+): boolean {
+  if (barber) return getHoursForDate(barber, date, daySchedules) === null;
+  return resolveShopClosed(date, daySchedules, barbers);
 }
 
 export function getFirstBookableDate(now: Date = new Date()): string {
@@ -248,6 +268,8 @@ export function mondayOfWeek(date: string): string {
 export function listBookableDates(
   count: number,
   now: Date = new Date(),
+  daySchedules?: DayScheduleMap | null,
+  barbers?: Barber[],
 ): string[] {
   const capped = Math.min(Math.max(count, 1), BOOKING_HORIZON_DAYS);
   const dates: string[] = [];
@@ -255,7 +277,7 @@ export function listBookableDates(
   const guardMax = Math.max(capped * 3 + 14, 60);
   let guard = 0;
   while (dates.length < capped && guard < guardMax) {
-    if (!isClosedDay(cursor)) dates.push(cursor);
+    if (!isClosedDay(cursor, undefined, daySchedules, barbers)) dates.push(cursor);
     cursor = addDays(cursor, 1);
     guard += 1;
   }
@@ -264,7 +286,12 @@ export function listBookableDates(
 
 export type DayChip = { date: string; dow: string; day: string };
 
-export function listOpenDayChips(count: number, now: Date = new Date()): DayChip[] {
+export function listOpenDayChips(
+  count: number,
+  now: Date = new Date(),
+  daySchedules?: DayScheduleMap | null,
+  barbers?: Barber[],
+): DayChip[] {
   const dowFmt = new Intl.DateTimeFormat("it-IT", {
     weekday: "short",
     timeZone: "UTC",
@@ -273,7 +300,7 @@ export function listOpenDayChips(count: number, now: Date = new Date()): DayChip
     day: "numeric",
     timeZone: "UTC",
   });
-  return listBookableDates(count, now).map((iso) => {
+  return listBookableDates(count, now, daySchedules, barbers).map((iso) => {
     const { y, m, d } = parseDateParts(iso);
     const cursor = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
     return {
@@ -415,8 +442,9 @@ function scheduleForBarber(opts: {
   optimizationMode: OptimizationMode;
   displayIntervalMinutes: number | null;
   calendarBlocks: CalendarBlock[];
+  daySchedules?: DayScheduleMap;
 }): ScheduleSlot[] {
-  const hours = getHoursForDate(opts.barber, opts.date);
+  const hours = getHoursForDate(opts.barber, opts.date, opts.daySchedules);
   const busyMinutes = busyWallMinutesForBarber(
     opts.appointments,
     opts.barber.id,
@@ -478,7 +506,6 @@ export function getScheduleSlots(input: GetAvailableSlotsInput): ScheduleSlot[] 
     barberId,
     durationMinutes,
     appointments = [],
-    barbers = BARBERS,
     now = new Date(),
     minNoticeMinutes = MIN_NOTICE_MINUTES,
     slotStepMinutes = SLOT_INTERVAL_MINUTES,
@@ -487,7 +514,9 @@ export function getScheduleSlots(input: GetAvailableSlotsInput): ScheduleSlot[] 
     optimizationMode = DEFAULT_OPTIMIZATION_MODE,
     fullSearch = false,
     calendarBlocks = CONFIG_CALENDAR_BLOCKS,
+    daySchedules,
   } = input;
+  const barbers = resolveBarbers(input.barbers);
 
   const displayIntervalMinutes =
     input.displayIntervalMinutes !== undefined
@@ -498,7 +527,7 @@ export function getScheduleSlots(input: GetAvailableSlotsInput): ScheduleSlot[] 
 
   if (!date || durationMinutes <= 0) return [];
   if (date < getFirstBookableDate(now)) return [];
-  if (isClosedDay(date)) return [];
+  if (isClosedDay(date, undefined, daySchedules, barbers)) return [];
 
   const real = getRealBarbers(barbers);
   const shared = {
@@ -513,6 +542,7 @@ export function getScheduleSlots(input: GetAvailableSlotsInput): ScheduleSlot[] 
     optimizationMode,
     displayIntervalMinutes,
     calendarBlocks,
+    daySchedules,
   };
 
   if (barberId === ANYONE_BARBER_ID) {
@@ -626,13 +656,14 @@ export function findFirstAvailability(input: {
   bufferMinutes?: number;
   optimizationMode?: OptimizationMode;
   calendarBlocks?: CalendarBlock[];
+  daySchedules?: DayScheduleMap;
 }): Slot | null {
   const now = input.now ?? new Date();
   const startDate = input.fromDate ?? getFirstBookableDate(now);
   const maxDays = Math.min(Math.max(input.maxDays ?? 21, 1), BOOKING_HORIZON_DAYS);
   let cursor = startDate;
   for (let i = 0; i < maxDays * 2; i += 1) {
-    if (!isClosedDay(cursor)) {
+    if (!isClosedDay(cursor, undefined, input.daySchedules, input.barbers)) {
       const slots = getAvailableSlots({
         date: cursor,
         barberId: input.barberId,
@@ -644,6 +675,7 @@ export function findFirstAvailability(input: {
         bufferMinutes: input.bufferMinutes,
         optimizationMode: input.optimizationMode,
         calendarBlocks: input.calendarBlocks,
+        daySchedules: input.daySchedules,
         fullSearch: true,
       });
       if (slots[0]) return slots[0];
@@ -668,6 +700,7 @@ export function findBestAvailability(input: {
   bufferMinutes?: number;
   optimizationMode?: OptimizationMode;
   calendarBlocks?: CalendarBlock[];
+  daySchedules?: DayScheduleMap;
 }): { slot: Slot; rank: SlotRank } | null {
   const now = input.now ?? new Date();
   const mode = input.optimizationMode ?? DEFAULT_OPTIMIZATION_MODE;
@@ -682,6 +715,7 @@ export function findBestAvailability(input: {
     bufferMinutes: input.bufferMinutes,
     optimizationMode: mode,
     calendarBlocks: input.calendarBlocks,
+    daySchedules: input.daySchedules,
     fullSearch: true,
   });
   if (!slots.length) return null;
@@ -693,6 +727,7 @@ export function findBestAvailability(input: {
       (input.barbers ?? BARBERS).find((b) => b.id === slot.barberId) ??
         BARBERS.find((b) => b.id === slot.barberId)!,
       input.date,
+      input.daySchedules,
     );
     if (!hours) continue;
     const busyMinutes = busyWallMinutesForBarber(
@@ -738,10 +773,14 @@ export function suggestFillGapsForDay(input: {
   bufferMinutes?: number;
   optimizationMode?: OptimizationMode;
   calendarBlocks?: CalendarBlock[];
+  daySchedules?: DayScheduleMap;
+  barbers?: Barber[];
 }): FillGapSuggestion[] {
-  const barber = BARBERS.find((b) => b.id === input.barberId && !b.virtual);
+  const barber =
+    (input.barbers ?? BARBERS).find((b) => b.id === input.barberId && !b.virtual) ||
+    BARBERS.find((b) => b.id === input.barberId && !b.virtual);
   if (!barber) return [];
-  const hours = getHoursForDate(barber, input.date);
+  const hours = getHoursForDate(barber, input.date, input.daySchedules);
   if (!hours) return [];
   const busyMinutes = busyWallMinutesForBarber(
     input.appointments ?? [],
@@ -783,15 +822,38 @@ export function listDayHourStarts(
   date: string,
   stepMinutes: number = OCCUPANCY_STEP_MINUTES,
   barber?: Barber,
+  daySchedules?: DayScheduleMap | null,
+  barbers?: Barber[],
 ): string[] {
-  const hours = barber
-    ? getHoursForDate(barber, date)
-    : (SHOP_HOURS[weekdayOfDate(date)] ?? null);
-  if (!hours) return [];
-  const open = toMinutes(hours.open);
-  const close = toMinutes(hours.close);
+  if (barber) {
+    const hours = getHoursForDate(barber, date, daySchedules);
+    if (!hours) return [];
+    const open = toMinutes(hours.open);
+    const close = toMinutes(hours.close);
+    const labels: string[] = [];
+    for (let t = open; t < close; t += stepMinutes) {
+      labels.push(minutesToTime(t));
+    }
+    return labels;
+  }
+
+  const real = getRealBarbers(barbers);
+  let openMin = Number.POSITIVE_INFINITY;
+  let closeMin = Number.NEGATIVE_INFINITY;
+  for (const b of real.length ? real : BARBERS.filter((x) => !x.virtual)) {
+    const hours = getHoursForDate(b, date, daySchedules);
+    if (!hours) continue;
+    openMin = Math.min(openMin, toMinutes(hours.open));
+    closeMin = Math.max(closeMin, toMinutes(hours.close));
+  }
+  if (!(closeMin > openMin)) {
+    const fallback = SHOP_HOURS[weekdayOfDate(date)] ?? null;
+    if (!fallback) return [];
+    openMin = toMinutes(fallback.open);
+    closeMin = toMinutes(fallback.close);
+  }
   const labels: string[] = [];
-  for (let t = open; t < close; t += stepMinutes) {
+  for (let t = openMin; t < closeMin; t += stepMinutes) {
     labels.push(minutesToTime(t));
   }
   return labels;
@@ -804,18 +866,20 @@ export function getOccupancyGrid(input: {
   stepMinutes?: number;
   timeZone?: string;
   calendarBlocks?: CalendarBlock[];
+  daySchedules?: DayScheduleMap;
 }): OccupancyRow[] {
   const {
     date,
     appointments = [],
-    barbers = BARBERS,
     stepMinutes = OCCUPANCY_STEP_MINUTES,
     timeZone = TIMEZONE,
     calendarBlocks = CONFIG_CALENDAR_BLOCKS,
+    daySchedules,
   } = input;
-  if (isClosedDay(date)) return [];
+  const barbers = resolveBarbers(input.barbers);
+  if (isClosedDay(date, undefined, daySchedules, barbers)) return [];
   const real = getRealBarbers(barbers);
-  const times = listDayHourStarts(date, stepMinutes);
+  const times = listDayHourStarts(date, stepMinutes, undefined, daySchedules, barbers);
   const emptyCell = (time: string, barberId: string): OccupancyCell => ({
     time,
     barberId,
@@ -831,9 +895,35 @@ export function getOccupancyGrid(input: {
 
   for (let bi = 0; bi < real.length; bi += 1) {
     const barber = real[bi]!;
+    const barberHours = getHoursForDate(barber, date, daySchedules);
+    const barberOpen = barberHours ? toMinutes(barberHours.open) : null;
+    const barberClose = barberHours ? toMinutes(barberHours.close) : null;
     const covered = new Set<number>();
     const barberAppts = appointments.filter((a) => a.barberId === barber.id);
+
+    // Outside this barber's hours for the day → non bookable cells.
     for (let i = 0; i < times.length; i += 1) {
+      const startMin = timeToMinutes(times[i]!);
+      const endMin = startMin + stepMinutes;
+      const outOfHours =
+        barberOpen == null ||
+        barberClose == null ||
+        endMin <= barberOpen ||
+        startMin >= barberClose;
+      if (!outOfHours) continue;
+      rows[i]!.cells[bi] = {
+        time: times[i]!,
+        barberId: barber.id,
+        occupied: true,
+        blocked: true,
+        label: barberHours ? "Fuori orario" : "Non in turno",
+        rowSpan: 1,
+        skip: false,
+      };
+    }
+
+    for (let i = 0; i < times.length; i += 1) {
+      if (rows[i]!.cells[bi]!.blocked && !rows[i]!.cells[bi]!.appointmentId) continue;
       if (covered.has(i)) {
         rows[i]!.cells[bi] = {
           ...emptyCell(times[i]!, barber.id),

@@ -19,6 +19,7 @@ import {
   publicAppointment,
 } from "@/lib/appointments";
 import { loadMergedCalendarBlocks } from "@/lib/calendar-blocks-db";
+import { loadDayScheduleMap } from "@/lib/day-schedule-db";
 import { isPaidStatus } from "@/lib/crm";
 import { buildStaffCancelCopy, buildStaffRescheduleCopy, waMeUrl } from "@/lib/crm-notify";
 import { barberDisplayName } from "@/lib/catalog";
@@ -408,6 +409,7 @@ export async function PATCH(request: Request) {
         return NextResponse.json({ error: message }, { status: 503 });
       }
       const calendarBlocks = await loadMergedCalendarBlocks();
+      const daySchedules = await loadDayScheduleMap({ date: targetDate });
       const slots = getAvailableSlots({
         date: targetDate,
         barberId: targetBarber,
@@ -417,6 +419,7 @@ export async function PATCH(request: Request) {
         now: new Date(0),
         fullSearch: true,
         calendarBlocks,
+        daySchedules,
       });
       const slot = findSlot(slots, start);
       if (!slot && !force) {
@@ -460,6 +463,7 @@ export async function PATCH(request: Request) {
       try {
         const dayAppointments = (await loadDayAppointments(targetDate)).filter((a) => a.id !== row.id);
         const calendarBlocks = await loadMergedCalendarBlocks();
+        const daySchedules = await loadDayScheduleMap({ date: targetDate });
         const slots = getAvailableSlots({
           date: targetDate,
           barberId: targetBarber,
@@ -469,6 +473,7 @@ export async function PATCH(request: Request) {
           now: new Date(0),
           fullSearch: true,
           calendarBlocks,
+          daySchedules,
         });
         return NextResponse.json(
           {

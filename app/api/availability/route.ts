@@ -30,6 +30,7 @@ import { BOOKING_UI_DAYS, SITE } from "@/lib/site-config";
 import { availabilityQuerySchema, flattenZodError } from "@/lib/validations";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { loadMergedCalendarBlocks } from "@/lib/calendar-blocks-db";
+import { loadDayScheduleMap } from "@/lib/day-schedule-db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -164,7 +165,12 @@ export async function GET(request: Request) {
     });
   }
 
-  if (isClosedDay(date)) {
+  const summaryDates = parseSummaryDates(searchParams.get("summaryDates"), date);
+  const rangeStart = summaryDates.reduce((min, d) => (d < min ? d : min), date);
+  const rangeEnd = summaryDates.reduce((max, d) => (d > max ? d : max), date);
+  const daySchedules = await loadDayScheduleMap({ from: rangeStart, to: rangeEnd });
+
+  if (isClosedDay(date, undefined, daySchedules)) {
     return NextResponse.json({
       date,
       slots: [],
@@ -181,10 +187,6 @@ export async function GET(request: Request) {
       status: 503,
     });
   }
-
-  const summaryDates = parseSummaryDates(searchParams.get("summaryDates"), date);
-  const rangeStart = summaryDates.reduce((min, d) => (d < min ? d : min), date);
-  const rangeEnd = summaryDates.reduce((max, d) => (d > max ? d : max), date);
 
   let appointments;
   try {
@@ -210,11 +212,12 @@ export async function GET(request: Request) {
     fullSearch: false,
     displayIntervalMinutes: onlineDisplayIntervalForDuration(durationMinutes),
     calendarBlocks,
+    daySchedules,
   });
   const occupancy = summarizeSchedule(date, slots, { openDay: true });
   const days = summaryDates.map((iso) => {
     if (iso === date) return occupancy;
-    if (iso < first || isClosedDay(iso)) {
+    if (iso < first || isClosedDay(iso, undefined, daySchedules)) {
       return { date: iso, availableCount: 0, bookedCount: 0, full: false };
     }
     return summarizeSchedule(
@@ -227,6 +230,7 @@ export async function GET(request: Request) {
         fullSearch: false,
         displayIntervalMinutes: onlineDisplayIntervalForDuration(durationMinutes),
         calendarBlocks,
+        daySchedules,
       }),
       { openDay: true },
     );
