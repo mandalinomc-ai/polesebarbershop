@@ -120,6 +120,13 @@ export async function saveDaySchedule(
     if (!(close > open)) {
       return { ok: false, error: `La fine deve essere dopo l'inizio (${barberId}).` };
     }
+    // Guard against broken mobile time pickers (e.g. 00:30–05:30) wiping fasce.
+    if (open < "06:00" || close > "23:30" || open > "22:00") {
+      return {
+        ok: false,
+        error: `Orario fuori fascia salone per ${barberId} (apertura 06:00–22:00, chiusura entro 23:30).`,
+      };
+    }
     normalized.push({
       schedule_date: date,
       barber_id: barberId,

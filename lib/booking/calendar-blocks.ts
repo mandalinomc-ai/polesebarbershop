@@ -33,8 +33,19 @@ export const CONFIG_CALENDAR_BLOCKS: CalendarBlock[] = [
 /** Marker label: day editor disabled lunch → skip weekly CONFIG lunch for that date. */
 export const SUPPRESS_WEEKDAY_LUNCH_LABEL = "Nessuna pausa pranzo";
 
+/**
+ * Legacy marker from old Orari settimanali (runtime-shop-hours): encoded OPEN hours
+ * as calendar_blocks rows. Must never be treated as busy — otherwise every fascia
+ * disappears (open window fully covered by the "hours" block).
+ */
+export const SHOP_HOURS_BLOCK_LABEL = "__shop_hours__";
+
 export function isLunchBlock(b: Pick<CalendarBlock, "kind" | "label">): boolean {
   return b.kind === "lunch" || b.label === "Pausa pranzo";
+}
+
+export function isNonOccupyingBlock(b: Pick<CalendarBlock, "label">): boolean {
+  return b.label === SUPPRESS_WEEKDAY_LUNCH_LABEL || b.label === SHOP_HOURS_BLOCK_LABEL;
 }
 
 export function blocksForDate(
@@ -51,6 +62,7 @@ export function blocksForDate(
   })();
 
   const matching = blocks.filter((b) => {
+    if (isNonOccupyingBlock(b)) return false;
     if (b.barberId && barberId && b.barberId !== barberId) return false;
     if (b.date) return b.date === date;
     if (b.weekday != null) return b.weekday === weekday;
@@ -58,13 +70,11 @@ export function blocksForDate(
   });
 
   const hasDateLunch = matching.some((b) => b.date === date && isLunchBlock(b));
-  const suppressWeekdayLunch = matching.some(
+  const suppressWeekdayLunch = blocks.some(
     (b) => b.date === date && b.label === SUPPRESS_WEEKDAY_LUNCH_LABEL,
   );
 
   return matching.filter((b) => {
-    // Marker never occupies a chair.
-    if (b.label === SUPPRESS_WEEKDAY_LUNCH_LABEL) return false;
     // Date-specific lunch (or explicit "no lunch") wins over weekly CONFIG lunch.
     if ((hasDateLunch || suppressWeekdayLunch) && b.weekday != null && isLunchBlock(b)) {
       return false;

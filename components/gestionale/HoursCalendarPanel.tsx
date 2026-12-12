@@ -364,9 +364,13 @@ export function HoursCalendarPanel() {
                           <input
                             className="input-lux"
                             type="time"
+                            min="06:00"
+                            max="22:00"
+                            step={1800}
                             value={s.open}
                             onChange={(e) => {
                               const open = e.target.value.slice(0, 5);
+                              if (!open) return;
                               setShifts((curr) =>
                                 curr.map((row, i) => (i === idx ? { ...row, open } : row)),
                               );
@@ -378,9 +382,13 @@ export function HoursCalendarPanel() {
                           <input
                             className="input-lux"
                             type="time"
+                            min="06:30"
+                            max="23:30"
+                            step={1800}
                             value={s.close}
                             onChange={(e) => {
                               const close = e.target.value.slice(0, 5);
+                              if (!close) return;
                               setShifts((curr) =>
                                 curr.map((row, i) => (i === idx ? { ...row, close } : row)),
                               );

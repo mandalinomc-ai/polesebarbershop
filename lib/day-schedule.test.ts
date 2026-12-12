@@ -9,6 +9,7 @@ import {
 import { getAvailableSlots, isClosedDay } from "@/lib/availability";
 import {
   CONFIG_CALENDAR_BLOCKS,
+  SHOP_HOURS_BLOCK_LABEL,
   SUPPRESS_WEEKDAY_LUNCH_LABEL,
   blocksForDate,
   busyMinutesFromBlocks,
@@ -143,5 +144,36 @@ describe("day schedule overrides", () => {
       false,
     );
     expect(busyMinutesFromBlocks(tuesday, suppressed, "felice")).toEqual([]);
+  });
+
+  it("ignores legacy __shop_hours__ rows so fasce stay bookable", () => {
+    const tuesday = "2026-09-22";
+    const poisoned = [
+      ...CONFIG_CALENDAR_BLOCKS,
+      {
+        id: "legacy-open",
+        weekday: 2,
+        start: "09:00",
+        end: "20:00",
+        kind: "custom" as const,
+        label: SHOP_HOURS_BLOCK_LABEL,
+      },
+    ];
+    expect(blocksForDate(tuesday, poisoned, "felice").some((b) => b.label === SHOP_HOURS_BLOCK_LABEL)).toBe(
+      false,
+    );
+    const slots = getAvailableSlots({
+      date: tuesday,
+      barberId: "felice",
+      durationMinutes: 30,
+      barbers: TEAM,
+      now: new Date("2026-09-01T10:00:00Z"),
+      minNoticeMinutes: 0,
+      fullSearch: true,
+      calendarBlocks: poisoned,
+    });
+    expect(slots.length).toBeGreaterThan(0);
+    expect(slots.some((s) => s.label === "09:00")).toBe(true);
+    expect(slots.some((s) => s.label === "15:00")).toBe(true);
   });
 });
