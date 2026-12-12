@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ANYONE_BARBER_ID,
   getBarber,
-  getRealBarbers,
   SERVICE_CATEGORIES,
   SERVICE_CATEGORY_LABEL,
   SERVICES,
@@ -16,6 +15,10 @@ import {
   isWhatsAppOnlyService,
   type Service,
 } from "@/lib/catalog";
+import {
+  defaultPublicBarberId,
+  publicBookingBarbers,
+} from "@/lib/public-booking-barbers";
 import {
   WEEKDAY_LABELS_IT,
   addMonths,
@@ -96,19 +99,10 @@ export function FreshaBookingFlow({
 }) {
   const [step, setStep] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [barberId, setBarberId] = useState(ANYONE_BARBER_ID);
-  const [staffBarbers, setStaffBarbers] = useState<PublicBarber[]>(() => [
-    {
-      id: ANYONE_BARBER_ID,
-      name: "Chiunque",
-      title: "Primo disponibile",
-    },
-    ...getRealBarbers().map((b) => ({
-      id: b.id,
-      name: b.name,
-      title: b.title,
-    })),
-  ]);
+  const [barberId, setBarberId] = useState(() => defaultPublicBarberId());
+  const [staffBarbers, setStaffBarbers] = useState<PublicBarber[]>(() =>
+    publicBookingBarbers(),
+  );
   const firstBookable = useMemo(() => getFirstBookableDate(), []);
   const [days, setDays] = useState(() => listOpenDayChips(BOOKING_UI_DAYS));
   const [date, setDate] = useState(days[0]?.date || firstBookable);
@@ -182,8 +176,10 @@ export function FreshaBookingFlow({
         setStaffBarbers(json.barbers);
         setBarberId((curr) => {
           if (json.barbers!.some((b) => b.id === curr)) return curr;
-          const anyone = json.barbers!.find((b) => b.id === ANYONE_BARBER_ID);
-          return anyone?.id || json.barbers![0]!.id;
+          return (
+            json.barbers!.find((b) => b.id === ANYONE_BARBER_ID)?.id ||
+            json.barbers![0]!.id
+          );
         });
       } catch {
         /* keep seed barbers */

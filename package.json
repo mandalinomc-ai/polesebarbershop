@@ -10,6 +10,8 @@
     "start:standalone": "node .next/standalone/server.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:lock": "vitest run lib/public-site-lock.test.ts lib/day-schedule.test.ts",
+    "smoke:public": "node scripts/smoke-public-site.mjs",
     "backup:offline": "node scripts/export-offline-backup.mjs"
   },
   "engines": {
