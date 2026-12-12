@@ -6,8 +6,8 @@ import {
   SERVICE_CATEGORY_LABEL,
   formatDuration,
   formatPrice,
-  getRealBarbers,
 } from "@/lib/catalog";
+import { publicBookingBarbers } from "@/lib/public-booking-barbers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +17,7 @@ export const revalidate = 0;
 export async function GET() {
   await loadRuntimeBarbers();
   const services = await loadCatalogServices({ includeInactive: false });
-  const barbers = getRealBarbers();
+  const barbers = publicBookingBarbers();
   return NextResponse.json(
     {
       categories: SERVICE_CATEGORIES.map((id) => ({
@@ -38,11 +38,7 @@ export async function GET() {
         priceLabel: formatPrice(s),
         durationLabel: formatDuration(s),
       })),
-      barbers: barbers.map((b) => ({
-        id: b.id,
-        name: b.name,
-        title: b.title,
-      })),
+      barbers,
     },
     {
       headers: {
