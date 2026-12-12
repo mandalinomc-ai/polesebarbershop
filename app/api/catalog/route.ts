@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { loadCatalogServices } from "@/lib/runtime-catalog";
 import { loadRuntimeBarbers } from "@/lib/runtime-barbers";
 import {
+  ANYONE_BARBER_ID,
   SERVICE_CATEGORIES,
   SERVICE_CATEGORY_LABEL,
   formatDuration,
   formatPrice,
+  getBarber,
   getRealBarbers,
 } from "@/lib/catalog";
 
@@ -17,7 +19,10 @@ export const revalidate = 0;
 export async function GET() {
   await loadRuntimeBarbers();
   const services = await loadCatalogServices({ includeInactive: false });
-  const barbers = getRealBarbers();
+  const real = getRealBarbers();
+  // With 2+ chairs, expose Chiunque first so clients see any free chair.
+  const anyone = real.length > 1 ? getBarber(ANYONE_BARBER_ID) : null;
+  const barbers = anyone ? [anyone, ...real] : real;
   return NextResponse.json(
     {
       categories: SERVICE_CATEGORIES.map((id) => ({
