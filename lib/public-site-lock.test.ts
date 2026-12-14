@@ -56,7 +56,8 @@ describe("public site lock — booking barbers", () => {
     expect(flow).toMatch(/publicBookingBarbers/);
     expect(flow).not.toMatch(/useState\("felice"\)/);
     expect(flow).toMatch(/emptyDayRedirectNote|Nessun orario libero il/);
-    expect(flow).toMatch(/availableCount/);
+    expect(flow).toMatch(/freeSlotCount|availableCount/);
+    expect(flow).toMatch(/\["Servizio", "Data", "Orario", "Barbiere"/);
   });
 });
 
