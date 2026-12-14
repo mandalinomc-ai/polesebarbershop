@@ -98,11 +98,11 @@ describe("public site lock — orari / fasce", () => {
     expect(slots.some((s) => s.label === "09:00")).toBe(true);
   });
 
-  it("day-schedule save rejects absurd overnight hours", () => {
+  it("day-schedule save validates open/close against salon half-hours", () => {
     const db = read("lib/day-schedule-db.ts");
     expect(db).toMatch(/salonHoursSaveError/);
     const opts = read("lib/salon-time-options.ts");
-    expect(opts).toMatch(/06:00/);
+    expect(opts).toMatch(/00:00/);
     expect(opts).toMatch(/23:30/);
     expect(opts).toMatch(/Orario fuori fascia salone/);
   });

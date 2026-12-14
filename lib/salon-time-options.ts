@@ -1,28 +1,32 @@
 /** Half-hour options for gestionale Orari (mobile-safe; no native time spinner). */
 
-export const SALON_OPEN_MIN = "06:00";
-export const SALON_OPEN_MAX = "22:00";
+export const SALON_OPEN_MIN = "00:00";
+export const SALON_OPEN_MAX = "23:00";
 export const SALON_CLOSE_MAX = "23:30";
 
 function pad(n: number) {
   return String(n).padStart(2, "0");
 }
 
-/** Every :00 / :30 from 06:00 through 23:30 inclusive. */
+/** Every :00 / :30 from 00:00 through 23:30 inclusive. */
 export const SALON_TIME_OPTIONS: string[] = (() => {
   const out: string[] = [];
-  for (let min = 6 * 60; min <= 23 * 60 + 30; min += 30) {
+  for (let min = 0; min <= 23 * 60 + 30; min += 30) {
     out.push(`${pad(Math.floor(min / 60))}:${pad(min % 60)}`);
   }
   return out;
 })();
 
+function isHalfHourLabel(value: string): boolean {
+  return SALON_TIME_OPTIONS.includes(value);
+}
+
 export function isValidSalonOpen(open: string): boolean {
-  return /^\d{2}:\d{2}$/.test(open) && open >= SALON_OPEN_MIN && open <= SALON_OPEN_MAX;
+  return isHalfHourLabel(open) && open >= SALON_OPEN_MIN && open <= SALON_OPEN_MAX;
 }
 
 export function isValidSalonClose(close: string): boolean {
-  return /^\d{2}:\d{2}$/.test(close) && close > SALON_OPEN_MIN && close <= SALON_CLOSE_MAX;
+  return isHalfHourLabel(close) && close > SALON_OPEN_MIN && close <= SALON_CLOSE_MAX;
 }
 
 /** Snap to nearest half-hour option; fall back if outside salon window. */
@@ -36,6 +40,7 @@ export function normalizeSalonTime(raw: string | null | undefined, fallback: str
   if (!Number.isFinite(h) || !Number.isFinite(m)) return fallback;
   const total = h * 60 + m;
   const snapped = Math.round(total / 30) * 30;
+  if (snapped < 0 || snapped > 23 * 60 + 30) return fallback;
   const label = `${pad(Math.floor(snapped / 60))}:${pad(snapped % 60)}`;
   if (SALON_TIME_OPTIONS.includes(label)) return label;
   return fallback;
