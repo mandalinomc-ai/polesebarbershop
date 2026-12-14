@@ -155,8 +155,11 @@ describe("getScheduleSlots occupancy grid", () => {
       appointments: [{ barberId: "felice", startsAt: busyStart, endsAt: busyEnd }],
       fullSearch: true,
     });
-    // Free-windows engine: no invented booked micro-slot — start simply absent.
-    expect(oneBusy.find((s) => s.label === "11:00")).toBeUndefined();
+    // Occupied fascia start is present as booked (timeline parity with agenda).
+    expect(oneBusy.find((s) => s.label === "11:00")).toMatchObject({
+      booked: true,
+      available: false,
+    });
     const busy = getAvailableSlots({
       date: TUESDAY,
       barberId: "anyone",
@@ -167,6 +170,7 @@ describe("getScheduleSlots occupancy grid", () => {
       ],
       fullSearch: true,
     });
+    // Public bookable list still omits occupied starts.
     expect(busy.find((s) => s.label === "11:00")).toBeUndefined();
   });
 

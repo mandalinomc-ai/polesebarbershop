@@ -6,7 +6,12 @@ import {
   resolveShopClosed,
   templateHoursForDate,
 } from "@/lib/day-schedule";
-import { getAvailableSlots, isClosedDay } from "@/lib/availability";
+import {
+  getAvailableSlots,
+  getScheduleSlots,
+  isClosedDay,
+  summarizeSchedule,
+} from "@/lib/availability";
 import {
   CONFIG_CALENDAR_BLOCKS,
   SHOP_HOURS_BLOCK_LABEL,
@@ -82,6 +87,51 @@ describe("day schedule overrides", () => {
       calendarBlocks: [],
     });
     expect(marcoSlots).toEqual([]);
+  });
+
+  it("marks occupied fascia starts as booked (agenda ↔ public timeline)", () => {
+    const day = "2026-12-23";
+    const map = buildDayScheduleMap([
+      {
+        date: day,
+        barberId: "felice",
+        closed: false,
+        open: "12:00",
+        close: "23:30",
+      },
+    ]);
+    const appointments = [
+      {
+        barberId: "felice",
+        startsAt: "2026-12-23T11:00:00+00:00", // 12:00 Rome
+        endsAt: "2026-12-23T11:30:00+00:00",
+      },
+      {
+        barberId: "felice",
+        startsAt: "2026-12-23T13:30:00+00:00", // 14:30 Rome
+        endsAt: "2026-12-23T14:00:00+00:00",
+      },
+    ];
+    const slots = getScheduleSlots({
+      date: day,
+      barberId: "felice",
+      durationMinutes: 30,
+      barbers: TEAM,
+      daySchedules: map,
+      appointments,
+      now: new Date("2026-09-01T10:00:00Z"),
+      minNoticeMinutes: 0,
+      fullSearch: true,
+      calendarBlocks: [],
+    });
+    const byLabel = Object.fromEntries(slots.map((s) => [s.label, s]));
+    expect(byLabel["12:00"]?.booked).toBe(true);
+    expect(byLabel["12:00"]?.available).toBe(false);
+    expect(byLabel["14:30"]?.booked).toBe(true);
+    expect(byLabel["13:00"]?.available).toBe(true);
+    const summary = summarizeSchedule(day, slots, { openDay: true });
+    expect(summary.bookedCount).toBeGreaterThan(0);
+    expect(summary.availableCount).toBeGreaterThan(0);
   });
 
   it("keeps both barbers bookable on a normal weekday", () => {
