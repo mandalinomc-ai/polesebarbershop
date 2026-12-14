@@ -139,6 +139,15 @@ describe("day schedule overrides", () => {
         kind: "custom" as const,
         label: SUPPRESS_WEEKDAY_LUNCH_LABEL,
       },
+      // DB weekday lunch (duplicate of CONFIG) must also disappear when Orari says Nessuna.
+      {
+        id: "db-lunch-tue",
+        weekday: 2,
+        start: "13:00",
+        end: "14:30",
+        kind: "lunch" as const,
+        label: "Pausa pranzo",
+      },
     ];
     expect(blocksForDate(tuesday, suppressed, "felice").some((b) => b.kind === "lunch")).toBe(
       false,

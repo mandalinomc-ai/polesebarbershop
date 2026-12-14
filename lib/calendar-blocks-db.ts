@@ -7,7 +7,6 @@ import {
   SHOP_HOURS_BLOCK_LABEL,
   SUPPRESS_WEEKDAY_LUNCH_LABEL,
   isLunchBlock,
-  isNonOccupyingBlock,
   type CalendarBlock,
 } from "@/lib/booking/calendar-blocks";
 import {
@@ -71,7 +70,9 @@ export async function loadMergedCalendarBlocks(): Promise<CalendarBlock[]> {
     const fromDb = (data as BlockRow[])
       .map(rowToBlock)
       // Legacy __shop_hours__ rows encode open hours, not busy time.
-      .filter((b) => !isNonOccupyingBlock(b));
+      // Keep SUPPRESS_WEEKDAY_LUNCH_LABEL markers — blocksForDate needs them
+      // to drop weekly CONFIG/DB lunch when Orari sets «Nessuna pausa».
+      .filter((b) => b.label !== SHOP_HOURS_BLOCK_LABEL);
     return [...CONFIG_CALENDAR_BLOCKS, ...fromDb];
   } catch {
     return [...CONFIG_CALENDAR_BLOCKS];

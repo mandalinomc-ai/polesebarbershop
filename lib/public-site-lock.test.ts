@@ -61,6 +61,12 @@ describe("public site lock — booking barbers", () => {
 });
 
 describe("public site lock — orari / fasce", () => {
+  it("keeps Nessuna pausa marker in merged calendar load", () => {
+    const db = read("lib/calendar-blocks-db.ts");
+    expect(db).toMatch(/filter\(\(b\) => b\.label !== SHOP_HOURS_BLOCK_LABEL\)/);
+    expect(db).toMatch(/Keep SUPPRESS_WEEKDAY_LUNCH_LABEL/);
+  });
+
   it("never treats legacy __shop_hours__ rows as busy", () => {
     const tuesday = "2026-09-22";
     const poisoned = [
