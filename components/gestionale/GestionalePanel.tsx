@@ -587,15 +587,15 @@ export function GestionalePanel() {
                     onClick={() => void toggleOfflineDay(b.id)}
                     title={
                       offline
-                        ? `${b.name} offline — clicca per rimettere online`
-                        : `${b.name} online — clicca per giornata offline`
+                        ? `${b.name} è offline oggi — clicca per rimettere online`
+                        : `${b.name} è online oggi — clicca per giornata offline`
                     }
                   >
                     {offlineBusy === b.id
                       ? "…"
                       : offline
-                        ? `${b.name}: Online`
-                        : `${b.name}: Offline`}
+                        ? `${b.name}: Offline`
+                        : `${b.name}: Online`}
                   </button>
                 );
               })}
@@ -1019,11 +1019,14 @@ function AgendaView({
     };
   }, [date, agenda]);
   const occupancy = useMemo(() => {
-    const dayBlocks: CalendarBlock[] = calendarBlocks.filter((b) => b.date === date);
+    // Include date rows + recurring weekday DB blocks (same merge idea as public availability).
+    const relevant = calendarBlocks.filter(
+      (b) => b.date === date || (b.date == null && b.weekday != null),
+    );
     return getOccupancyGrid({
       date,
       appointments: occupying,
-      calendarBlocks: [...CONFIG_CALENDAR_BLOCKS, ...dayBlocks],
+      calendarBlocks: [...CONFIG_CALENDAR_BLOCKS, ...relevant],
       daySchedules,
     });
   }, [date, occupying, calendarBlocks, daySchedules]);

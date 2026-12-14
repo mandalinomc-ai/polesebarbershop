@@ -236,8 +236,12 @@ describe("public copy vs official identity", () => {
     const crm = readFileSync(join(process.cwd(), "components/gestionale/GestionalePanel.tsx"), "utf8");
     expect(crm).toMatch(/waMeUrl/);
     expect(crm).toMatch(/niente Twilio/);
-    expect(crm).toMatch(/Offline intera giornata/);
-    expect(crm).toMatch(/Online intera giornata/);
+    const hoursCal = readFileSync(
+      join(process.cwd(), "components/gestionale/HoursCalendarPanel.tsx"),
+      "utf8",
+    );
+    expect(hoursCal).toMatch(/Offline tutta la giornata/);
+    expect(hoursCal).toMatch(/Riattiva apertura/);
     expect(crm).toMatch(/Impossibile rimettere online/);
     expect(crm).not.toMatch(/Davide Offline/);
     expect(crm).toMatch(/Da confermare/);
@@ -313,8 +317,12 @@ describe("public copy vs official identity", () => {
     expect(landing).not.toMatch(/brand-products\.jpg/);
     expect(landing).toMatch(/ProductVetrina/);
     const aboutIdx = landing.indexOf('id="about"');
+    const saloneIdx = landing.indexOf("<SalonLocaleStrip");
     const videoIdx = landing.indexOf("<VideoReelGrid");
     const prodottiIdx = landing.indexOf("<ProductVetrina");
+    expect(landing).toMatch(/SalonLocaleStrip/);
+    expect(saloneIdx).toBeGreaterThan(aboutIdx);
+    expect(videoIdx).toBeGreaterThan(saloneIdx);
     const prenotaIdx = landing.indexOf('id="prenota"');
     const socialIdx = landing.indexOf('id="social"');
     const contactIdx = landing.indexOf('id="contact"');
@@ -334,8 +342,9 @@ describe("public copy vs official identity", () => {
     expect(wizard).toMatch(/BOOKING_SERVICE_EVENT/);
     expect(wizard).toMatch(/Seleziona i servizi per aggiungerli o rimuoverli/);
     expect(wizard).not.toMatch(/nel wizard/i);
-    expect(wizard).toMatch(/getRealBarbers\(\)/);
-    expect(wizard).toMatch(/useState\("felice"\)/);
+    expect(wizard).toMatch(/publicBookingBarbers|defaultPublicBarberId/);
+    expect(wizard).toMatch(/ANYONE_BARBER_ID|defaultPublicBarberId/);
+    expect(wizard).not.toMatch(/useState\("felice"\)/);
     expect(wizard).not.toMatch(/Davide/);
     expect(wizard).toMatch(/booking-note-headline/);
     expect(wizard).not.toMatch(/booking-note-blocks/);

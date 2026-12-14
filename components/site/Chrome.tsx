@@ -33,6 +33,7 @@ function waitForScissorsIntro(): Promise<void> {
 
 const LINKS = [
   { href: "/#about", label: "Servizi" },
+  { href: "/#salone", label: "Il salone" },
   { href: "/#gallery", label: "Sfumature" },
   { href: "/#listino", label: "Listino" },
   { href: "/#prodotti", label: "Prodotti" },

@@ -6,6 +6,7 @@ import {
   type DayScheduleMap,
   type DayScheduleOverride,
 } from "@/lib/day-schedule";
+import { salonHoursSaveError } from "@/lib/salon-time-options";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 
 type Row = {
@@ -117,8 +118,10 @@ export async function saveDaySchedule(
     if (!/^\d{2}:\d{2}$/.test(open) || !/^\d{2}:\d{2}$/.test(close)) {
       return { ok: false, error: `Orari non validi per ${barberId}.` };
     }
-    if (!(close > open)) {
-      return { ok: false, error: `La fine deve essere dopo l'inizio (${barberId}).` };
+    // Guard against broken mobile time pickers (e.g. 00:30–05:30) wiping fasce.
+    const rangeErr = salonHoursSaveError(open, close, barberId);
+    if (rangeErr) {
+      return { ok: false, error: rangeErr };
     }
     normalized.push({
       schedule_date: date,

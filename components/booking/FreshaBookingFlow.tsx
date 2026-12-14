@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ANYONE_BARBER_ID,
   getBarber,
-  getRealBarbers,
   SERVICE_CATEGORIES,
   SERVICE_CATEGORY_LABEL,
   SERVICES,
@@ -15,6 +15,10 @@ import {
   isWhatsAppOnlyService,
   type Service,
 } from "@/lib/catalog";
+import {
+  defaultPublicBarberId,
+  publicBookingBarbers,
+} from "@/lib/public-booking-barbers";
 import {
   WEEKDAY_LABELS_IT,
   addMonths,
@@ -95,9 +99,9 @@ export function FreshaBookingFlow({
 }) {
   const [step, setStep] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [barberId, setBarberId] = useState("felice");
+  const [barberId, setBarberId] = useState(() => defaultPublicBarberId());
   const [staffBarbers, setStaffBarbers] = useState<PublicBarber[]>(() =>
-    getRealBarbers().map((b) => ({ id: b.id, name: b.name, title: b.title })),
+    publicBookingBarbers(),
   );
   const firstBookable = useMemo(() => getFirstBookableDate(), []);
   const [days, setDays] = useState(() => listOpenDayChips(BOOKING_UI_DAYS));
@@ -111,6 +115,7 @@ export function FreshaBookingFlow({
     "idle" | "loading" | "error" | "ready"
   >("idle");
   const [slotsWarning, setSlotsWarning] = useState("");
+  const emptyDayRedirectNote = useRef<string>("");
   const [slot, setSlot] = useState<ApiSlot | null>(null);
   /** HH:MM locked when the client picks an orario — survives slot reloads. */
   const [lockedStartTime, setLockedStartTime] = useState<string | null>(null);
@@ -169,9 +174,13 @@ export function FreshaBookingFlow({
         };
         if (cancelled || !Array.isArray(json.barbers) || !json.barbers.length) return;
         setStaffBarbers(json.barbers);
-        setBarberId((curr) =>
-          json.barbers!.some((b) => b.id === curr) ? curr : json.barbers![0]!.id,
-        );
+        setBarberId((curr) => {
+          if (json.barbers!.some((b) => b.id === curr)) return curr;
+          return (
+            json.barbers!.find((b) => b.id === ANYONE_BARBER_ID)?.id ||
+            json.barbers![0]!.id
+          );
+        });
       } catch {
         /* keep seed barbers */
       }
@@ -290,6 +299,8 @@ export function FreshaBookingFlow({
     setSlotsState("loading");
     setSlotsWarning("");
     try {
+      const redirectNote = emptyDayRedirectNote.current;
+      emptyDayRedirectNote.current = "";
       const params = new URLSearchParams({
         date,
         barberId,
@@ -300,7 +311,7 @@ export function FreshaBookingFlow({
       const res = await fetch(`/api/availability?${params.toString()}`);
       const json = (await res.json()) as {
         slots?: ApiSlot[];
-        days?: { date: string; full?: boolean }[];
+        days?: { date: string; full?: boolean; availableCount?: number }[];
         error?: string;
         warning?: string;
         sourceUnavailable?: boolean;
@@ -318,6 +329,36 @@ export function FreshaBookingFlow({
       const incoming = Array.isArray(json.slots) ? json.slots : [];
       // Smart available starts only — no endless booked micro-slots.
       const availableOnly = incoming.filter((s) => !isSlotTaken(s));
+      if (Array.isArray(json.days)) {
+        const next: Record<string, DayOccupancyChip> = {};
+        for (const row of json.days) {
+          if (row?.date) next[row.date] = { full: Boolean(row.full) };
+        }
+        setDayOccupancy(next);
+      }
+      // Day fully booked / past: jump to the next open day with free slots.
+      if (
+        availableOnly.length === 0 &&
+        !lockedStartTime &&
+        Array.isArray(json.days)
+      ) {
+        const nextDay =
+          json.days.find(
+            (d) => d.date > date && (d.availableCount ?? 0) > 0,
+          ) ||
+          json.days.find(
+            (d) => d.date !== date && (d.availableCount ?? 0) > 0,
+          );
+        if (nextDay?.date) {
+          emptyDayRedirectNote.current = `Nessun orario libero il ${formatItalianDate(date)}. Ti mostriamo ${formatItalianDate(nextDay.date)}.`;
+          setDate(nextDay.date);
+          setMonth(startOfMonth(nextDay.date));
+          setSlots([]);
+          setSlot(null);
+          setSlotsState("loading");
+          return;
+        }
+      }
       setSlots(availableOnly);
       setSlot((curr) => {
         const want = lockedStartTime || curr?.label;
@@ -340,14 +381,9 @@ export function FreshaBookingFlow({
         }
         return null;
       });
-      if (Array.isArray(json.days)) {
-        const next: Record<string, DayOccupancyChip> = {};
-        for (const row of json.days) {
-          if (row?.date) next[row.date] = { full: Boolean(row.full) };
-        }
-        setDayOccupancy(next);
-      }
-      setSlotsWarning(publicAvailabilityMessage(json.warning) || "");
+      setSlotsWarning(
+        redirectNote || publicAvailabilityMessage(json.warning) || "",
+      );
       setSlotsState("ready");
     } catch {
       setSlots([]);

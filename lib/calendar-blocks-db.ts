@@ -4,6 +4,7 @@
  */
 import {
   CONFIG_CALENDAR_BLOCKS,
+  SHOP_HOURS_BLOCK_LABEL,
   SUPPRESS_WEEKDAY_LUNCH_LABEL,
   isLunchBlock,
   type CalendarBlock,
@@ -66,7 +67,12 @@ export async function loadMergedCalendarBlocks(): Promise<CalendarBlock[]> {
       .select("id, block_date, weekday, barber_id, start_time, end_time, kind, label")
       .order("created_at", { ascending: true });
     if (error || !data) return [...CONFIG_CALENDAR_BLOCKS];
-    const fromDb = (data as BlockRow[]).map(rowToBlock);
+    const fromDb = (data as BlockRow[])
+      .map(rowToBlock)
+      // Legacy __shop_hours__ rows encode open hours, not busy time.
+      // Keep SUPPRESS_WEEKDAY_LUNCH_LABEL markers — blocksForDate needs them
+      // to drop weekly CONFIG/DB lunch when Orari sets «Nessuna pausa».
+      .filter((b) => b.label !== SHOP_HOURS_BLOCK_LABEL);
     return [...CONFIG_CALENDAR_BLOCKS, ...fromDb];
   } catch {
     return [...CONFIG_CALENDAR_BLOCKS];
@@ -82,7 +88,9 @@ export async function listDbCalendarBlocks(): Promise<CalendarBlock[]> {
     .select("id, block_date, weekday, barber_id, start_time, end_time, kind, label")
     .order("block_date", { ascending: true });
   if (error || !data) return [];
-  return (data as BlockRow[]).map(rowToBlock);
+  return (data as BlockRow[])
+    .map(rowToBlock)
+    .filter((b) => b.label !== SHOP_HOURS_BLOCK_LABEL);
 }
 
 export async function insertCalendarBlock(input: {
