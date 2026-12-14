@@ -331,7 +331,9 @@ export function FreshaBookingFlow({
           duration: String(totals.durationMin),
           summaryDates,
         });
-        const res = await fetch(`/api/availability?${params.toString()}`);
+        const res = await fetch(`/api/availability?${params.toString()}`, {
+          signal: AbortSignal.timeout(25000),
+        });
         const json = (await res.json()) as {
           slots?: ApiSlot[];
           days?: { date: string; full?: boolean; availableCount?: number }[];
@@ -339,20 +341,29 @@ export function FreshaBookingFlow({
           warning?: string;
           sourceUnavailable?: boolean;
         };
-        return { res, json, id };
+        return { res, json, id, ok: true as const };
       };
 
       // One request per real chair + Chiunque for day-occupancy chips.
-      const results = await Promise.all([
+      const settled = await Promise.allSettled([
         ...chairs.map((b) => fetchOne(b.id)),
         fetchOne(ANYONE_BARBER_ID),
       ]);
       if (gen !== slotsLoadGen.current) return;
 
+      const results = settled
+        .filter(
+          (row): row is PromiseFulfilledResult<Awaited<ReturnType<typeof fetchOne>>> =>
+            row.status === "fulfilled",
+        )
+        .map((row) => row.value);
       const anyone = results.find((r) => r.id === ANYONE_BARBER_ID);
       const chairRows = results.filter((r) => r.id !== ANYONE_BARBER_ID);
 
-      if (chairRows.some((r) => !r.res.ok || r.json.sourceUnavailable)) {
+      if (
+        chairRows.length === 0 ||
+        chairRows.some((r) => !r.res.ok || r.json.sourceUnavailable)
+      ) {
         setDayTimeOptions([]);
         setSlotsState("error");
         const fail = chairRows.find((r) => !r.res.ok || r.json.sourceUnavailable);
