@@ -321,8 +321,14 @@ export function FreshaBookingFlow({
   }, [lockedStartTime]);
 
   useEffect(() => {
+    const prevCount = realStaff(staffBarbersRef.current).length;
     staffBarbersRef.current = staffBarbers;
-  }, [staffBarbers]);
+    const nextCount = realStaff(staffBarbers).length;
+    // Catalog often arrives after Orario opened — refetch so every chair is merged.
+    if (step === 3 && nextCount > prevCount) {
+      setSlotsRetry((n) => n + 1);
+    }
+  }, [staffBarbers, step]);
 
   useEffect(() => {
     daysRef.current = days;
