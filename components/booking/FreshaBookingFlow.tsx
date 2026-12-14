@@ -120,6 +120,8 @@ export function FreshaBookingFlow({
   const slotsLoadGen = useRef(0);
   /** Last date we successfully painted Orario for — avoid reload loops. */
   const slotsLoadedDateRef = useRef<string | null>(null);
+  /** Date currently being fetched — prevents effect re-entry canceling in-flight loads. */
+  const slotsLoadingDateRef = useRef<string | null>(null);
   const lockedStartTimeRef = useRef<string | null>(null);
   const [slot, setSlot] = useState<ApiSlot | null>(null);
   /** HH:MM locked when the client picks an orario — survives slot reloads. */
@@ -319,11 +321,11 @@ export function FreshaBookingFlow({
     if (!date || totals.durationMin <= 0 || onlineBlockedReason) return;
     const gen = ++slotsLoadGen.current;
     const requestDate = date;
-    const hadOptions = slotsLoadedDateRef.current === requestDate;
-    // Only show the blocking "Caricamento…" when we have nothing to display yet.
-    if (!hadOptions) {
+    slotsLoadingDateRef.current = requestDate;
+    // Only show the blocking "Caricamento…" when we have nothing for this day yet.
+    // Do not clear dayTimeOptions here — that re-triggered the load effect in a loop.
+    if (slotsLoadedDateRef.current !== requestDate) {
       setSlotsState("loading");
-      setDayTimeOptions([]);
     }
     setSlotsWarning("");
     try {
@@ -332,6 +334,7 @@ export function FreshaBookingFlow({
       const chairs = realStaff(staffBarbers);
       if (!chairs.length) {
         setDayTimeOptions([]);
+        slotsLoadingDateRef.current = null;
         setSlotsState("error");
         setSlotsWarning(CALENDAR_UNAVAILABLE_IT);
         return;
@@ -437,6 +440,7 @@ export function FreshaBookingFlow({
       ) {
         setDayTimeOptions([]);
         slotsLoadedDateRef.current = null;
+        slotsLoadingDateRef.current = null;
         setSlotsState("error");
         const fail = chairRows.find((r) => !r.res.ok || r.json.sourceUnavailable);
         setSlotsWarning(
@@ -452,23 +456,26 @@ export function FreshaBookingFlow({
         const nextChip = days.find((d) => d.date > requestDate);
         if (nextChip?.date) {
           emptyDayRedirectNote.current = `Nessun orario libero il ${formatItalianDate(requestDate)}. Ti mostriamo ${formatItalianDate(nextChip.date)}.`;
-          setDate(nextChip.date);
-          setMonth(startOfMonth(nextChip.date));
           slotsLoadedDateRef.current = null;
+          slotsLoadingDateRef.current = null;
           setDayTimeOptions([]);
           setSlot(null);
           setSlotsState("loading");
+          setDate(nextChip.date);
+          setMonth(startOfMonth(nextChip.date));
           return;
         }
       }
 
       setSlotsWarning(redirectNote || "");
       slotsLoadedDateRef.current = requestDate;
+      slotsLoadingDateRef.current = null;
       setSlotsState("ready");
     } catch {
       if (gen !== slotsLoadGen.current) return;
       setDayTimeOptions([]);
       slotsLoadedDateRef.current = null;
+      slotsLoadingDateRef.current = null;
       setSlotsState("error");
       setSlotsWarning(CALENDAR_UNAVAILABLE_IT);
     }
@@ -486,10 +493,10 @@ export function FreshaBookingFlow({
   }, [lockedStartTime]);
 
   useEffect(() => {
-    // Load once per date/service from the calendar step onward — do not reload
-    // on every step change or orario lock (that left the UI stuck on loading).
+    // Load once per date/service — never key off dayTimeOptions.length (reload loop).
     if (step < 2 || totals.durationMin <= 0 || onlineBlockedReason) return;
-    if (slotsLoadedDateRef.current === date && dayTimeOptions.length > 0) return;
+    if (slotsLoadedDateRef.current === date) return;
+    if (slotsLoadingDateRef.current === date) return;
     void loadSlots();
   }, [
     step,
@@ -498,7 +505,6 @@ export function FreshaBookingFlow({
     loadSlots,
     totals.durationMin,
     onlineBlockedReason,
-    dayTimeOptions.length,
   ]);
 
   useEffect(() => {
@@ -506,6 +512,7 @@ export function FreshaBookingFlow({
     setLockedStartTime(null);
     lockedStartTimeRef.current = null;
     slotsLoadedDateRef.current = null;
+    slotsLoadingDateRef.current = null;
     setDayTimeOptions([]);
     setSlotsState("loading");
   }, [date, selectedIds.join("|")]);
