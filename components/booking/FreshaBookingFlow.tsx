@@ -117,6 +117,9 @@ export function FreshaBookingFlow({
   const [slotsWarning, setSlotsWarning] = useState("");
   const emptyDayRedirectNote = useRef<string>("");
   const lockedStartTimeRef = useRef<string | null>(null);
+  const staffBarbersRef = useRef(staffBarbers);
+  const daysRef = useRef(days);
+  const slotsLoadIdRef = useRef(0);
   const [slot, setSlot] = useState<ApiSlot | null>(null);
   /** HH:MM locked when the client picks an orario — survives slot reloads. */
   const [lockedStartTime, setLockedStartTime] = useState<string | null>(null);
@@ -317,22 +320,36 @@ export function FreshaBookingFlow({
     lockedStartTimeRef.current = lockedStartTime;
   }, [lockedStartTime]);
 
-  // Reset time lock when the day or services change (not when staff list refreshes).
+  useEffect(() => {
+    staffBarbersRef.current = staffBarbers;
+  }, [staffBarbers]);
+
+  useEffect(() => {
+    daysRef.current = days;
+  }, [days]);
+
+  // Reset time lock when the day or services change.
   useEffect(() => {
     setSlot(null);
     setLockedStartTime(null);
     lockedStartTimeRef.current = null;
   }, [date, serviceKey]);
 
-  // Single owner for Orario loading: one effect, abort on change, no competing clears.
+  /**
+   * Load Orario ONLY on step 3. Do not AbortController-cancel in-flight chair
+   * fetches (that left the UI stuck on Caricamento after ERR_ABORTED). Stale
+   * responses are ignored via slotsLoadIdRef instead.
+   */
   useEffect(() => {
-    if (step < 2 || !date || totals.durationMin <= 0 || onlineBlockedReason) {
+    if (step !== 3 || !date || totals.durationMin <= 0 || onlineBlockedReason) {
       return;
     }
 
+    const loadId = ++slotsLoadIdRef.current;
     const requestDate = date;
     const serviceIds = serviceKey;
-    const chairs = realStaff(staffBarbers);
+    const chairs = realStaff(staffBarbersRef.current);
+    const openDays = daysRef.current;
     const redirectNote = emptyDayRedirectNote.current;
     emptyDayRedirectNote.current = "";
 
@@ -346,11 +363,11 @@ export function FreshaBookingFlow({
       return;
     }
 
-    const controller = new AbortController();
     const chairSlots = new Map<string, ApiSlot[]>();
+    const isLive = () => loadId === slotsLoadIdRef.current;
 
     const paint = () => {
-      if (controller.signal.aborted) return [] as ReturnType<typeof buildDayTimeOptions>;
+      if (!isLive()) return [] as ReturnType<typeof buildDayTimeOptions>;
       const options = buildDayTimeOptions(
         [...chairSlots.entries()].map(([barberId, slots]) => ({
           barberId,
@@ -371,51 +388,43 @@ export function FreshaBookingFlow({
       return options;
     };
 
-    const fetchChair = async (id: string) => {
-      const params = new URLSearchParams({
-        date: requestDate,
-        barberId: id,
-        serviceIds,
-        duration: String(totals.durationMin),
-      });
-      const res = await fetch(`/api/availability?${params.toString()}`, {
-        signal: controller.signal,
-      });
-      const json = (await res.json()) as {
-        slots?: ApiSlot[];
-        sourceUnavailable?: boolean;
-        error?: string;
-        warning?: string;
-      };
-      return { res, json, id };
-    };
-
     void (async () => {
       try {
         const rows = await Promise.all(
           chairs.map(async (b) => {
             try {
-              const row = await fetchChair(b.id);
-              if (controller.signal.aborted) return row;
-              if (row.res.ok && !row.json.sourceUnavailable) {
+              const params = new URLSearchParams({
+                date: requestDate,
+                barberId: b.id,
+                serviceIds,
+                duration: String(totals.durationMin),
+              });
+              const res = await fetch(`/api/availability?${params.toString()}`);
+              const json = (await res.json()) as {
+                slots?: ApiSlot[];
+                sourceUnavailable?: boolean;
+                error?: string;
+                warning?: string;
+              };
+              if (!isLive()) return { res, json, id: b.id };
+              if (res.ok && !json.sourceUnavailable) {
                 chairSlots.set(
                   b.id,
-                  Array.isArray(row.json.slots) ? row.json.slots : [],
+                  Array.isArray(json.slots) ? json.slots : [],
                 );
                 paint();
               }
-              return row;
-            } catch (err) {
-              if (controller.signal.aborted) throw err;
+              return { res, json, id: b.id };
+            } catch {
               return {
                 res: { ok: false } as Response,
-                json: { sourceUnavailable: true },
+                json: { sourceUnavailable: true as const },
                 id: b.id,
               };
             }
           }),
         );
-        if (controller.signal.aborted) return;
+        if (!isLive()) return;
 
         if (
           rows.every((r) => !r.res.ok || r.json.sourceUnavailable) ||
@@ -434,7 +443,7 @@ export function FreshaBookingFlow({
         const options = paint();
         const freeLabels = options.filter((o) => !o.fullyBooked);
         if (freeLabels.length === 0 && !lockedStartTimeRef.current) {
-          const nextChip = days.find((d) => d.date > requestDate);
+          const nextChip = openDays.find((d) => d.date > requestDate);
           if (nextChip?.date) {
             emptyDayRedirectNote.current = `Nessun orario libero il ${formatItalianDate(requestDate)}. Ti mostriamo ${formatItalianDate(nextChip.date)}.`;
             setDate(nextChip.date);
@@ -446,14 +455,14 @@ export function FreshaBookingFlow({
         setSlotsWarning(redirectNote || "");
         setSlotsState("ready");
       } catch {
-        if (controller.signal.aborted) return;
+        if (!isLive()) return;
         setDayTimeOptions([]);
         setSlotsState("error");
         setSlotsWarning(CALENDAR_UNAVAILABLE_IT);
       }
     })();
 
-    // Occupancy chips optional / background.
+    // Occupancy chips in background (optional).
     void (async () => {
       try {
         const params = new URLSearchParams({
@@ -461,12 +470,10 @@ export function FreshaBookingFlow({
           barberId: ANYONE_BARBER_ID,
           serviceIds,
           duration: String(totals.durationMin),
-          summaryDates: days.map((d) => d.date).join(","),
+          summaryDates: openDays.map((d) => d.date).join(","),
         });
-        const res = await fetch(`/api/availability?${params.toString()}`, {
-          signal: controller.signal,
-        });
-        if (!res.ok || controller.signal.aborted) return;
+        const res = await fetch(`/api/availability?${params.toString()}`);
+        if (!res.ok || !isLive()) return;
         const json = (await res.json()) as {
           days?: { date: string; full?: boolean }[];
         };
@@ -480,18 +487,12 @@ export function FreshaBookingFlow({
         /* optional */
       }
     })();
-
-    return () => {
-      controller.abort();
-    };
   }, [
     step,
     date,
     serviceKey,
     totals.durationMin,
     onlineBlockedReason,
-    staffBarbers,
-    days,
     slotsRetry,
   ]);
 
