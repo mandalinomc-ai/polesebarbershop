@@ -56,7 +56,8 @@ describe("public site lock — booking barbers", () => {
     expect(flow).toMatch(/publicBookingBarbers/);
     expect(flow).not.toMatch(/useState\("felice"\)/);
     expect(flow).toMatch(/emptyDayRedirectNote|Nessun orario libero il/);
-    expect(flow).toMatch(/availableCount/);
+    expect(flow).toMatch(/freeSlotCount|availableCount/);
+    expect(flow).toMatch(/\["Servizio", "Data", "Orario", "Barbiere"/);
   });
 });
 
@@ -98,11 +99,11 @@ describe("public site lock — orari / fasce", () => {
     expect(slots.some((s) => s.label === "09:00")).toBe(true);
   });
 
-  it("day-schedule save rejects absurd overnight hours", () => {
+  it("day-schedule save validates open/close against salon half-hours", () => {
     const db = read("lib/day-schedule-db.ts");
     expect(db).toMatch(/salonHoursSaveError/);
     const opts = read("lib/salon-time-options.ts");
-    expect(opts).toMatch(/06:00/);
+    expect(opts).toMatch(/00:00/);
     expect(opts).toMatch(/23:30/);
     expect(opts).toMatch(/Orario fuori fascia salone/);
   });
@@ -110,7 +111,9 @@ describe("public site lock — orari / fasce", () => {
   it("Hours calendar uses select pickers (no mobile type=time)", () => {
     const hours = read("components/gestionale/HoursCalendarPanel.tsx");
     expect(hours).toMatch(/TimeSelect/);
-    expect(hours).toMatch(/SALON_TIME_OPTIONS/);
+    expect(hours).toMatch(/SALON_STANDARD_TIME_OPTIONS/);
+    expect(hours).toMatch(/SALON_EXCLUSIVE_TIME_OPTIONS/);
+    expect(hours).toMatch(/Orario esclusivo/);
     expect(hours).not.toMatch(/type=["']time["']/);
   });
 

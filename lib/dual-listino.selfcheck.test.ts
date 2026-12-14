@@ -40,17 +40,20 @@ describe("dual listino + consultation cart + reschedule notify", () => {
     expect(CONSULTATION_SELECTION_SYNC_EVENT).toMatch(/consultation/);
   });
 
-  it("go-calendar advances Fresha wizard to barber step synchronously", () => {
+  it("go-calendar advances Fresha wizard to date step synchronously", () => {
     const wizard = readFileSync(
       join(process.cwd(), "components/booking/FreshaBookingFlow.tsx"),
       "utf8",
     );
     expect(wizard).toMatch(/polese-booking-go-calendar/);
-    // Primary path (event with ids): sync setStep(2) — no microtask race.
+    // Primary path (event with ids): sync setStep(2) date — no microtask race.
     expect(wizard).toMatch(
       /if \(fromEvent\.length\) \{[\s\S]*?setStep\(2\);[\s\S]*?return;/,
     );
     expect(wizard).toMatch(/no microtask race/);
+    expect(wizard).toMatch(
+      /\["Servizio",\s*"Data",\s*"Orario",\s*"Barbiere"/,
+    );
     // Sync from listino must not force step 1 (would undo calendar CTA).
     expect(wizard).toMatch(/Do not force step 1/);
   });
