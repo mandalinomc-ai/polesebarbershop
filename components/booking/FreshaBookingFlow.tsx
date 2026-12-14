@@ -323,14 +323,15 @@ export function FreshaBookingFlow({
       emptyDayRedirectNote.current = "";
       const chairs = realStaff(staffBarbers);
       const summaryDates = days.map((d) => d.date).join(",");
-      const fetchOne = async (id: string) => {
+      const fetchOne = async (id: string, withSummary: boolean) => {
         const params = new URLSearchParams({
           date: requestDate,
           barberId: id,
           serviceIds: selectedIds.join(","),
           duration: String(totals.durationMin),
-          summaryDates,
         });
+        // summaryDates is expensive (many days) — only for Chiunque occupancy chips.
+        if (withSummary) params.set("summaryDates", summaryDates);
         const res = await fetch(`/api/availability?${params.toString()}`);
         const json = (await res.json()) as {
           slots?: ApiSlot[];
@@ -346,8 +347,8 @@ export function FreshaBookingFlow({
       // Do not abort in-flight fetches: stale gens are ignored via `slotsLoadGen`.
       // Aborting caused partial chair sets (e.g. only Zair) and hid booked times.
       const results = await Promise.all([
-        ...chairs.map((b) => fetchOne(b.id)),
-        fetchOne(ANYONE_BARBER_ID),
+        ...chairs.map((b) => fetchOne(b.id, false)),
+        fetchOne(ANYONE_BARBER_ID, true),
       ]);
       if (gen !== slotsLoadGen.current) return;
 
