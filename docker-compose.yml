@@ -7,6 +7,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # Host network so next/font can reach Google Fonts during image build
+      # (bridge/IPv6 on this VPS intermittently breaks the font loader).
+      network: host
       args:
         NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://felicepolesebarbershop.it}
     container_name: felice-polese-app

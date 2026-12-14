@@ -474,6 +474,7 @@ function scheduleForBarber(opts: {
   const allBusy = [...busy, ...blockBusy];
   const earliest = addMinutes(opts.now, opts.minNoticeMinutes);
   const slots: ScheduleSlot[] = [];
+  const byLabel = new Map<string, ScheduleSlot>();
 
   for (const label of labels) {
     const slot = evaluateBarberSlot({
@@ -486,9 +487,42 @@ function scheduleForBarber(opts: {
       timeZone: opts.timeZone,
       bufferMinutes: opts.bufferMinutes,
     });
-    if (slot) slots.push(slot);
+    if (slot) byLabel.set(slot.label, slot);
   }
-  return slots;
+
+  // Also emit occupied starts inside the fascia so agenda ↔ prenota share one timeline
+  // (free-window search alone only returns bookable labels → bookedCount stayed 0).
+  if (hours) {
+    const openMin = timeToMinutes(hours.open);
+    const closeMin = timeToMinutes(hours.close);
+    const step = Math.max(1, opts.slotStepMinutes);
+    for (const a of busy) {
+      const start = a.start;
+      if (Number.isNaN(start.getTime())) continue;
+      if (formatWallDate(start, opts.timeZone) !== opts.date) continue;
+      const startMin = timeToMinutes(formatWallTime(start, opts.timeZone));
+      if (startMin < openMin || startMin >= closeMin) continue;
+      const snapped = Math.floor(startMin / step) * step;
+      const label = minutesToTime(snapped);
+      if (byLabel.has(label)) continue;
+      const slot = evaluateBarberSlot({
+        date: opts.date,
+        barber: opts.barber,
+        label,
+        durationMinutes: opts.durationMinutes,
+        busy: allBusy,
+        earliest: new Date(0),
+        timeZone: opts.timeZone,
+        bufferMinutes: opts.bufferMinutes,
+      });
+      if (slot) {
+        byLabel.set(label, { ...slot, available: false, booked: true });
+      }
+    }
+  }
+
+  for (const slot of byLabel.values()) slots.push(slot);
+  return sortSlots(slots);
 }
 
 function sortSlots<T extends { start: Date }>(slots: T[]): T[] {
