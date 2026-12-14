@@ -116,6 +116,8 @@ export function FreshaBookingFlow({
   >("idle");
   const [slotsWarning, setSlotsWarning] = useState("");
   const emptyDayRedirectNote = useRef<string>("");
+  /** Ignore stale /api/availability responses when date/service changes mid-flight. */
+  const slotsLoadGen = useRef(0);
   const [slot, setSlot] = useState<ApiSlot | null>(null);
   /** HH:MM locked when the client picks an orario — survives slot reloads. */
   const [lockedStartTime, setLockedStartTime] = useState<string | null>(null);
@@ -312,6 +314,8 @@ export function FreshaBookingFlow({
 
   const loadSlots = useCallback(async () => {
     if (!date || totals.durationMin <= 0 || onlineBlockedReason) return;
+    const gen = ++slotsLoadGen.current;
+    const requestDate = date;
     setSlotsState("loading");
     setSlotsWarning("");
     try {
@@ -321,7 +325,7 @@ export function FreshaBookingFlow({
       const summaryDates = days.map((d) => d.date).join(",");
       const fetchOne = async (id: string) => {
         const params = new URLSearchParams({
-          date,
+          date: requestDate,
           barberId: id,
           serviceIds: selectedIds.join(","),
           duration: String(totals.durationMin),
@@ -343,6 +347,8 @@ export function FreshaBookingFlow({
         ...chairs.map((b) => fetchOne(b.id)),
         fetchOne(ANYONE_BARBER_ID),
       ]);
+      if (gen !== slotsLoadGen.current) return;
+
       const anyone = results.find((r) => r.id === ANYONE_BARBER_ID);
       const chairRows = results.filter((r) => r.id !== ANYONE_BARBER_ID);
 
@@ -381,13 +387,13 @@ export function FreshaBookingFlow({
       ) {
         const nextDay =
           anyone!.json.days!.find(
-            (d) => d.date > date && (d.availableCount ?? 0) > 0,
+            (d) => d.date > requestDate && (d.availableCount ?? 0) > 0,
           ) ||
           anyone!.json.days!.find(
-            (d) => d.date !== date && (d.availableCount ?? 0) > 0,
+            (d) => d.date !== requestDate && (d.availableCount ?? 0) > 0,
           );
         if (nextDay?.date) {
-          emptyDayRedirectNote.current = `Nessun orario libero il ${formatItalianDate(date)}. Ti mostriamo ${formatItalianDate(nextDay.date)}.`;
+          emptyDayRedirectNote.current = `Nessun orario libero il ${formatItalianDate(requestDate)}. Ti mostriamo ${formatItalianDate(nextDay.date)}.`;
           setDate(nextDay.date);
           setMonth(startOfMonth(nextDay.date));
           setDayTimeOptions([]);
@@ -412,6 +418,7 @@ export function FreshaBookingFlow({
       );
       setSlotsState("ready");
     } catch {
+      if (gen !== slotsLoadGen.current) return;
       setDayTimeOptions([]);
       setSlotsState("error");
       setSlotsWarning(CALENDAR_UNAVAILABLE_IT);
@@ -436,6 +443,8 @@ export function FreshaBookingFlow({
   useEffect(() => {
     setSlot(null);
     setLockedStartTime(null);
+    setDayTimeOptions([]);
+    setSlotsState("loading");
   }, [date, selectedIds.join("|")]);
 
   useEffect(() => {
