@@ -1,5 +1,8 @@
 /** Half-hour options for gestionale Orari (mobile-safe; no native time spinner). */
 
+/** Normal daytime window starts here — earlier is exclusive/night only. */
+export const SALON_STANDARD_MIN = "06:00";
+
 export const SALON_OPEN_MIN = "00:00";
 export const SALON_OPEN_MAX = "23:00";
 export const SALON_CLOSE_MAX = "23:30";
@@ -8,17 +11,33 @@ function pad(n: number) {
   return String(n).padStart(2, "0");
 }
 
-/** Every :00 / :30 from 00:00 through 23:30 inclusive. */
-export const SALON_TIME_OPTIONS: string[] = (() => {
+function halfHoursFromTo(startMin: number, endMin: number): string[] {
   const out: string[] = [];
-  for (let min = 0; min <= 23 * 60 + 30; min += 30) {
+  for (let min = startMin; min <= endMin; min += 30) {
     out.push(`${pad(Math.floor(min / 60))}:${pad(min % 60)}`);
   }
   return out;
-})();
+}
+
+/** Exclusive / night half-hours (00:00–05:30). Not the default list. */
+export const SALON_EXCLUSIVE_TIME_OPTIONS: string[] = halfHoursFromTo(0, 5 * 60 + 30);
+
+/** Everyday salon half-hours (06:00–23:30). */
+export const SALON_STANDARD_TIME_OPTIONS: string[] = halfHoursFromTo(6 * 60, 23 * 60 + 30);
+
+/** Full set: exclusive + standard (00:00–23:30). */
+export const SALON_TIME_OPTIONS: string[] = [
+  ...SALON_EXCLUSIVE_TIME_OPTIONS,
+  ...SALON_STANDARD_TIME_OPTIONS,
+];
 
 function isHalfHourLabel(value: string): boolean {
   return SALON_TIME_OPTIONS.includes(value);
+}
+
+/** True for night / fuori-orario picks like 04:00. */
+export function isExclusiveSalonTime(value: string): boolean {
+  return /^\d{2}:\d{2}$/.test(value) && value < SALON_STANDARD_MIN;
 }
 
 export function isValidSalonOpen(open: string): boolean {

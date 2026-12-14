@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addMonths, formatItalianDate, formatItalianMonth, startOfMonth } from "@/lib/availability";
 import {
-  SALON_TIME_OPTIONS,
+  SALON_EXCLUSIVE_TIME_OPTIONS,
+  SALON_STANDARD_TIME_OPTIONS,
+  isExclusiveSalonTime,
   normalizeSalonTime,
   salonHoursSaveError,
 } from "@/lib/salon-time-options";
@@ -33,13 +35,17 @@ type LunchDraft = {
 function TimeSelect({
   value,
   onChange,
+  allowExclusive,
   "aria-label": ariaLabel,
 }: {
   value: string;
   onChange: (next: string) => void;
+  /** When false, only 06:00–23:30. Exclusive night stays visible if already selected. */
+  allowExclusive?: boolean;
   "aria-label"?: string;
 }) {
-  const safe = SALON_TIME_OPTIONS.includes(value) ? value : normalizeSalonTime(value, "09:00");
+  const safe = normalizeSalonTime(value, "09:00");
+  const showExclusive = Boolean(allowExclusive) || isExclusiveSalonTime(safe);
   return (
     <select
       className="input-lux"
@@ -47,11 +53,22 @@ function TimeSelect({
       value={safe}
       onChange={(e) => onChange(e.target.value)}
     >
-      {SALON_TIME_OPTIONS.map((t) => (
-        <option key={t} value={t}>
-          {t}
-        </option>
-      ))}
+      {showExclusive ? (
+        <optgroup label="Orario esclusivo (notte)">
+          {SALON_EXCLUSIVE_TIME_OPTIONS.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </optgroup>
+      ) : null}
+      <optgroup label="Fascia normale">
+        {SALON_STANDARD_TIME_OPTIONS.map((t) => (
+          <option key={t} value={t}>
+            {t}
+          </option>
+        ))}
+      </optgroup>
     </select>
   );
 }
@@ -73,12 +90,23 @@ export function HoursCalendarPanel() {
   const [hasOverride, setHasOverride] = useState(false);
   const [busy, setBusy] = useState(false);
   const [lastClick, setLastClick] = useState<{ date: string; at: number } | null>(null);
+  /** Unlock 00:00–05:30 picks (es. 04:00) — not the normal list. */
+  const [exclusiveHours, setExclusiveHours] = useState(false);
 
   const offlineDay = useMemo(
     () => shifts.length > 0 && shifts.every((s) => !s.working),
     [shifts],
   );
   const anyoneWorking = useMemo(() => shifts.some((s) => s.working), [shifts]);
+  const usingExclusive = useMemo(() => {
+    const shiftHit = shifts.some(
+      (s) => s.working && (isExclusiveSalonTime(s.open) || isExclusiveSalonTime(s.close)),
+    );
+    const lunchHit =
+      lunch.enabled &&
+      (isExclusiveSalonTime(lunch.start) || isExclusiveSalonTime(lunch.end));
+    return shiftHit || lunchHit;
+  }, [shifts, lunch]);
 
   const loadMonth = useCallback(async (m: string) => {
     setLoading(true);
@@ -128,20 +156,26 @@ export function HoursCalendarPanel() {
         return;
       }
       setEditorDate(date);
-      // Mobile native time inputs can corrupt values (e.g. 00:30) — clamp to salon grid.
-      setShifts(
-        (json.shifts || []).map((s) => ({
-          ...s,
-          open: normalizeSalonTime(s.open, "09:00"),
-          close: normalizeSalonTime(s.close, "19:00"),
-        })),
-      );
-      setHasOverride(Boolean(json.hasOverride));
-      setLunch({
+      const nextShifts = (json.shifts || []).map((s) => ({
+        ...s,
+        open: normalizeSalonTime(s.open, "09:00"),
+        close: normalizeSalonTime(s.close, "19:00"),
+      }));
+      const nextLunch = {
         enabled: json.lunch?.enabled ?? true,
         start: normalizeSalonTime(json.lunch?.start, "13:00"),
         end: normalizeSalonTime(json.lunch?.end, "14:00"),
-      });
+      };
+      setShifts(nextShifts);
+      setHasOverride(Boolean(json.hasOverride));
+      setLunch(nextLunch);
+      setExclusiveHours(
+        nextShifts.some(
+          (s) => s.working && (isExclusiveSalonTime(s.open) || isExclusiveSalonTime(s.close)),
+        ) ||
+          (nextLunch.enabled &&
+            (isExclusiveSalonTime(nextLunch.start) || isExclusiveSalonTime(nextLunch.end))),
+      );
     } catch {
       setError("Connessione non disponibile.");
     } finally {
@@ -402,6 +436,22 @@ export function HoursCalendarPanel() {
 
           {!offlineDay ? (
             <>
+              <label className="hours-cal-work hours-cal-exclusive">
+                <input
+                  type="checkbox"
+                  checked={exclusiveHours || usingExclusive}
+                  onChange={(e) => setExclusiveHours(e.target.checked)}
+                />
+                <strong>Orario esclusivo</strong>
+                <span>Sblocca la notte (es. 04:00) — solo se serve</span>
+              </label>
+              {usingExclusive ? (
+                <p className="booking-open-note hours-cal-exclusive-note">
+                  Stai usando un orario esclusivo notturno: vale solo per questo giorno, non è
+                  l&apos;orario normale del salone.
+                </p>
+              ) : null}
+
               <ul className="hours-cal-shifts">
                 {shifts.map((s, idx) => (
                   <li key={s.barberId} className="hours-cal-shift">
@@ -425,6 +475,7 @@ export function HoursCalendarPanel() {
                           Apre
                           <TimeSelect
                             aria-label={`Apertura ${s.name}`}
+                            allowExclusive={exclusiveHours || usingExclusive}
                             value={s.open}
                             onChange={(open) =>
                               setShifts((curr) =>
@@ -437,6 +488,7 @@ export function HoursCalendarPanel() {
                           Chiude
                           <TimeSelect
                             aria-label={`Chiusura ${s.name}`}
+                            allowExclusive={exclusiveHours || usingExclusive}
                             value={s.close}
                             onChange={(close) =>
                               setShifts((curr) =>
@@ -470,6 +522,7 @@ export function HoursCalendarPanel() {
                         Inizio pausa
                         <TimeSelect
                           aria-label="Inizio pausa pranzo"
+                          allowExclusive={exclusiveHours || usingExclusive}
                           value={lunch.start}
                           onChange={(start) => setLunch((l) => ({ ...l, start }))}
                         />
@@ -478,6 +531,7 @@ export function HoursCalendarPanel() {
                         Fine pausa
                         <TimeSelect
                           aria-label="Fine pausa pranzo"
+                          allowExclusive={exclusiveHours || usingExclusive}
                           value={lunch.end}
                           onChange={(end) => setLunch((l) => ({ ...l, end }))}
                         />

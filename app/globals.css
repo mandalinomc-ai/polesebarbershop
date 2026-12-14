@@ -2196,6 +2196,16 @@ body:has(#booking-wizard:focus-within) .fab-stack {
   font-size: 0.9rem;
 }
 .hours-cal-work span { color: var(--muted); }
+.hours-cal-exclusive {
+  margin: 0.35rem 0 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px dashed var(--line);
+  background: color-mix(in srgb, var(--gold, #b08d57) 8%, transparent);
+}
+.hours-cal-exclusive-note {
+  margin: 0 0 0.85rem;
+  font-size: 0.86rem;
+}
 .hours-cal-times {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -110,7 +110,9 @@ describe("public site lock — orari / fasce", () => {
   it("Hours calendar uses select pickers (no mobile type=time)", () => {
     const hours = read("components/gestionale/HoursCalendarPanel.tsx");
     expect(hours).toMatch(/TimeSelect/);
-    expect(hours).toMatch(/SALON_TIME_OPTIONS/);
+    expect(hours).toMatch(/SALON_STANDARD_TIME_OPTIONS/);
+    expect(hours).toMatch(/SALON_EXCLUSIVE_TIME_OPTIONS/);
+    expect(hours).toMatch(/Orario esclusivo/);
     expect(hours).not.toMatch(/type=["']time["']/);
   });
 
