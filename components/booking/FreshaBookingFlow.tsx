@@ -343,19 +343,51 @@ export function FreshaBookingFlow({
         return { res, json, id };
       };
 
-      // One request per real chair + Chiunque for day-occupancy chips.
-      // Do not abort in-flight fetches: stale gens are ignored via `slotsLoadGen`.
-      // Aborting caused partial chair sets (e.g. only Zair) and hid booked times.
-      const results = await Promise.all([
-        ...chairs.map((b) => fetchOne(b.id, false)),
-        fetchOne(ANYONE_BARBER_ID, true),
+      // Progressive merge: a slow chair (e.g. Felice with many bookings) must not
+      // block the whole Orario grid — paint as each chair returns, then finalize.
+      const chairSlots = new Map<string, ApiSlot[]>();
+      const paint = () => {
+        if (gen !== slotsLoadGen.current) return;
+        const options = buildDayTimeOptions(
+          [...chairSlots.entries()].map(([barberId, slots]) => ({
+            barberId,
+            slots,
+          })),
+        );
+        setDayTimeOptions(options);
+        setSlot((curr) => {
+          const want = lockedStartTime || curr?.label;
+          if (!want) return curr;
+          const match = options.find((o) => o.label === want && o.bookSlot);
+          if (match?.bookSlot) return match.bookSlot;
+          if (lockedStartTime && curr) return curr;
+          return null;
+        });
+        if (options.length) setSlotsState("ready");
+        return options;
+      };
+
+      const chairFetches = chairs.map(async (b) => {
+        const row = await fetchOne(b.id, false);
+        if (gen !== slotsLoadGen.current) return row;
+        if (row.res.ok && !row.json.sourceUnavailable) {
+          chairSlots.set(b.id, Array.isArray(row.json.slots) ? row.json.slots : []);
+          paint();
+        }
+        return row;
+      });
+      const anyonePromise = fetchOne(ANYONE_BARBER_ID, true);
+
+      const [chairRows, anyone] = await Promise.all([
+        Promise.all(chairFetches),
+        anyonePromise,
       ]);
       if (gen !== slotsLoadGen.current) return;
 
-      const anyone = results.find((r) => r.id === ANYONE_BARBER_ID);
-      const chairRows = results.filter((r) => r.id !== ANYONE_BARBER_ID);
-
-      if (chairRows.some((r) => !r.res.ok || r.json.sourceUnavailable)) {
+      if (
+        chairRows.every((r) => !r.res.ok || r.json.sourceUnavailable) ||
+        chairSlots.size === 0
+      ) {
         setDayTimeOptions([]);
         setSlotsState("error");
         const fail = chairRows.find((r) => !r.res.ok || r.json.sourceUnavailable);
@@ -366,13 +398,7 @@ export function FreshaBookingFlow({
         return;
       }
 
-      const options = buildDayTimeOptions(
-        chairRows.map((r) => ({
-          barberId: r.id,
-          slots: Array.isArray(r.json.slots) ? r.json.slots : [],
-        })),
-      );
-      setDayTimeOptions(options);
+      const options = paint() || [];
 
       if (Array.isArray(anyone?.json.days)) {
         const next: Record<string, DayOccupancyChip> = {};
@@ -406,14 +432,6 @@ export function FreshaBookingFlow({
         }
       }
 
-      setSlot((curr) => {
-        const want = lockedStartTime || curr?.label;
-        if (!want) return curr;
-        const match = options.find((o) => o.label === want && o.bookSlot);
-        if (match?.bookSlot) return match.bookSlot;
-        if (lockedStartTime && curr) return curr;
-        return null;
-      });
       setSlotsWarning(
         redirectNote ||
           publicAvailabilityMessage(anyone?.json.warning) ||
