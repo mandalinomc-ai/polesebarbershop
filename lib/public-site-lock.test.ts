@@ -94,9 +94,18 @@ describe("public site lock — orari / fasce", () => {
 
   it("day-schedule save rejects absurd overnight hours", () => {
     const db = read("lib/day-schedule-db.ts");
-    expect(db).toMatch(/06:00/);
-    expect(db).toMatch(/23:30/);
-    expect(db).toMatch(/Orario fuori fascia salone/);
+    expect(db).toMatch(/salonHoursSaveError/);
+    const opts = read("lib/salon-time-options.ts");
+    expect(opts).toMatch(/06:00/);
+    expect(opts).toMatch(/23:30/);
+    expect(opts).toMatch(/Orario fuori fascia salone/);
+  });
+
+  it("Hours calendar uses select pickers (no mobile type=time)", () => {
+    const hours = read("components/gestionale/HoursCalendarPanel.tsx");
+    expect(hours).toMatch(/TimeSelect/);
+    expect(hours).toMatch(/SALON_TIME_OPTIONS/);
+    expect(hours).not.toMatch(/type=["']time["']/);
   });
 
   it("Hours calendar + day-schedule API stay in the gestionale", () => {

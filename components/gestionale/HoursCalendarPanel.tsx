@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addMonths, formatItalianDate, formatItalianMonth, startOfMonth } from "@/lib/availability";
+import {
+  SALON_TIME_OPTIONS,
+  normalizeSalonTime,
+  salonHoursSaveError,
+} from "@/lib/salon-time-options";
 
 type CalCell = {
   date: string;
@@ -24,6 +29,32 @@ type LunchDraft = {
   start: string;
   end: string;
 };
+
+function TimeSelect({
+  value,
+  onChange,
+  "aria-label": ariaLabel,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  "aria-label"?: string;
+}) {
+  const safe = SALON_TIME_OPTIONS.includes(value) ? value : normalizeSalonTime(value, "09:00");
+  return (
+    <select
+      className="input-lux"
+      aria-label={ariaLabel}
+      value={safe}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      {SALON_TIME_OPTIONS.map((t) => (
+        <option key={t} value={t}>
+          {t}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 /** Calendario orari: doppio click sul giorno → turni, pausa pranzo, offline giornata. */
 export function HoursCalendarPanel() {
@@ -97,12 +128,19 @@ export function HoursCalendarPanel() {
         return;
       }
       setEditorDate(date);
-      setShifts(json.shifts || []);
+      // Mobile native time inputs can corrupt values (e.g. 00:30) — clamp to salon grid.
+      setShifts(
+        (json.shifts || []).map((s) => ({
+          ...s,
+          open: normalizeSalonTime(s.open, "09:00"),
+          close: normalizeSalonTime(s.close, "19:00"),
+        })),
+      );
       setHasOverride(Boolean(json.hasOverride));
       setLunch({
         enabled: json.lunch?.enabled ?? true,
-        start: json.lunch?.start || "13:00",
-        end: json.lunch?.end || "14:00",
+        start: normalizeSalonTime(json.lunch?.start, "13:00"),
+        end: normalizeSalonTime(json.lunch?.end, "14:00"),
       });
     } catch {
       setError("Connessione non disponibile.");
@@ -141,12 +179,36 @@ export function HoursCalendarPanel() {
     setError("");
     setOkMsg("");
     const forceOffline = Boolean(opts?.offlineDay);
+    const normalizedShifts = shifts.map((s) => ({
+      ...s,
+      open: normalizeSalonTime(s.open, "09:00"),
+      close: normalizeSalonTime(s.close, "19:00"),
+    }));
+    if (!forceOffline) {
+      for (const s of normalizedShifts) {
+        if (!s.working) continue;
+        const err = salonHoursSaveError(s.open, s.close, s.name || s.barberId);
+        if (err) {
+          setError(err);
+          setBusy(false);
+          return;
+        }
+      }
+    }
     const payloadShifts = forceOffline
-      ? shifts.map((s) => ({ ...s, working: false }))
-      : shifts;
+      ? normalizedShifts.map((s) => ({ ...s, working: false }))
+      : normalizedShifts;
     const payloadLunch = forceOffline
-      ? { enabled: false, start: lunch.start, end: lunch.end }
-      : lunch;
+      ? {
+          enabled: false,
+          start: normalizeSalonTime(lunch.start, "13:00"),
+          end: normalizeSalonTime(lunch.end, "14:00"),
+        }
+      : {
+          enabled: lunch.enabled,
+          start: normalizeSalonTime(lunch.start, "13:00"),
+          end: normalizeSalonTime(lunch.end, "14:00"),
+        };
     try {
       const res = await fetch("/api/admin/day-schedule", {
         method: "PUT",
@@ -361,38 +423,26 @@ export function HoursCalendarPanel() {
                       <div className="hours-cal-times">
                         <label>
                           Apre
-                          <input
-                            className="input-lux"
-                            type="time"
-                            min="06:00"
-                            max="22:00"
-                            step={1800}
+                          <TimeSelect
+                            aria-label={`Apertura ${s.name}`}
                             value={s.open}
-                            onChange={(e) => {
-                              const open = e.target.value.slice(0, 5);
-                              if (!open) return;
+                            onChange={(open) =>
                               setShifts((curr) =>
                                 curr.map((row, i) => (i === idx ? { ...row, open } : row)),
-                              );
-                            }}
+                              )
+                            }
                           />
                         </label>
                         <label>
                           Chiude
-                          <input
-                            className="input-lux"
-                            type="time"
-                            min="06:30"
-                            max="23:30"
-                            step={1800}
+                          <TimeSelect
+                            aria-label={`Chiusura ${s.name}`}
                             value={s.close}
-                            onChange={(e) => {
-                              const close = e.target.value.slice(0, 5);
-                              if (!close) return;
+                            onChange={(close) =>
                               setShifts((curr) =>
                                 curr.map((row, i) => (i === idx ? { ...row, close } : row)),
-                              );
-                            }}
+                              )
+                            }
                           />
                         </label>
                       </div>
@@ -418,30 +468,18 @@ export function HoursCalendarPanel() {
                     <div className="hours-cal-times">
                       <label>
                         Inizio pausa
-                        <input
-                          className="input-lux"
-                          type="time"
+                        <TimeSelect
+                          aria-label="Inizio pausa pranzo"
                           value={lunch.start}
-                          onChange={(e) =>
-                            setLunch((l) => ({
-                              ...l,
-                              start: e.target.value.slice(0, 5),
-                            }))
-                          }
+                          onChange={(start) => setLunch((l) => ({ ...l, start }))}
                         />
                       </label>
                       <label>
                         Fine pausa
-                        <input
-                          className="input-lux"
-                          type="time"
+                        <TimeSelect
+                          aria-label="Fine pausa pranzo"
                           value={lunch.end}
-                          onChange={(e) =>
-                            setLunch((l) => ({
-                              ...l,
-                              end: e.target.value.slice(0, 5),
-                            }))
-                          }
+                          onChange={(end) => setLunch((l) => ({ ...l, end }))}
                         />
                       </label>
                     </div>
