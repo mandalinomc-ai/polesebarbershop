@@ -49,24 +49,24 @@ import {
   publicAvailabilityMessage,
   publicBookingWarnings,
 } from "@/lib/booking";
+import {
+  barbersForTimeOption,
+  buildDayTimeOptions,
+  type DayTimeOption,
+  type TimelineApiSlot,
+} from "@/lib/booking-day-timeline";
 
-const STEPS = ["Servizio", "Barbiere", "Data", "Orario", "I tuoi dati", "Conferma"] as const;
+/** Data first, then orario (liberi/sbarrati), then barbiere libero in quell'ora. */
+const STEPS = ["Servizio", "Data", "Orario", "Barbiere", "I tuoi dati", "Conferma"] as const;
 
 type PublicBarber = { id: string; name: string; title?: string };
 
-type ApiSlot = {
-  start: string;
-  end: string;
-  label: string;
-  barberId: string;
-  available?: boolean;
-  booked?: boolean;
-};
+type ApiSlot = TimelineApiSlot;
 
 type DayOccupancyChip = { full: boolean };
 
-function isSlotTaken(slot: ApiSlot) {
-  return slot.booked === true || slot.available === false;
+function realStaff(barbers: PublicBarber[]) {
+  return barbers.filter((b) => b.id !== ANYONE_BARBER_ID);
 }
 
 function initials(name: string) {
@@ -107,7 +107,7 @@ export function FreshaBookingFlow({
   const [days, setDays] = useState(() => listOpenDayChips(BOOKING_UI_DAYS));
   const [date, setDate] = useState(days[0]?.date || firstBookable);
   const [month, setMonth] = useState(startOfMonth(days[0]?.date || firstBookable));
-  const [slots, setSlots] = useState<ApiSlot[]>([]);
+  const [dayTimeOptions, setDayTimeOptions] = useState<DayTimeOption[]>([]);
   const [dayOccupancy, setDayOccupancy] = useState<Record<string, DayOccupancyChip>>(
     {},
   );
@@ -115,11 +115,26 @@ export function FreshaBookingFlow({
     "idle" | "loading" | "error" | "ready"
   >("idle");
   const [slotsWarning, setSlotsWarning] = useState("");
-  const [bookedOnDay, setBookedOnDay] = useState(0);
   const emptyDayRedirectNote = useRef<string>("");
   const [slot, setSlot] = useState<ApiSlot | null>(null);
   /** HH:MM locked when the client picks an orario — survives slot reloads. */
   const [lockedStartTime, setLockedStartTime] = useState<string | null>(null);
+  const selectedTimeOption = useMemo(
+    () => dayTimeOptions.find((o) => o.label === lockedStartTime) || null,
+    [dayTimeOptions, lockedStartTime],
+  );
+  const barberChoices = useMemo(
+    () => barbersForTimeOption(selectedTimeOption, staffBarbers),
+    [selectedTimeOption, staffBarbers],
+  );
+  const freeSlotCount = useMemo(
+    () => dayTimeOptions.filter((o) => !o.fullyBooked).length,
+    [dayTimeOptions],
+  );
+  const bookedSlotCount = useMemo(
+    () => dayTimeOptions.filter((o) => o.fullyBooked).length,
+    [dayTimeOptions],
+  );
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -274,7 +289,7 @@ export function FreshaBookingFlow({
         : [];
       if (fromEvent.length) {
         setSelectedIds(fromEvent);
-        // Sync: barber step immediately — no microtask race with selection sync.
+        // Sync: date/calendar step immediately — no microtask race with selection sync.
         setStep(2);
         return;
       }
@@ -302,115 +317,118 @@ export function FreshaBookingFlow({
     try {
       const redirectNote = emptyDayRedirectNote.current;
       emptyDayRedirectNote.current = "";
-      const params = new URLSearchParams({
-        date,
-        barberId,
-        serviceIds: selectedIds.join(","),
-        duration: String(totals.durationMin),
-        summaryDates: days.map((d) => d.date).join(","),
-      });
-      const res = await fetch(`/api/availability?${params.toString()}`);
-      const json = (await res.json()) as {
-        slots?: ApiSlot[];
-        days?: { date: string; full?: boolean; availableCount?: number; bookedCount?: number }[];
-        availableCount?: number;
-        bookedCount?: number;
-        error?: string;
-        warning?: string;
-        sourceUnavailable?: boolean;
+      const chairs = realStaff(staffBarbers);
+      const summaryDates = days.map((d) => d.date).join(",");
+      const fetchOne = async (id: string) => {
+        const params = new URLSearchParams({
+          date,
+          barberId: id,
+          serviceIds: selectedIds.join(","),
+          duration: String(totals.durationMin),
+          summaryDates,
+        });
+        const res = await fetch(`/api/availability?${params.toString()}`);
+        const json = (await res.json()) as {
+          slots?: ApiSlot[];
+          days?: { date: string; full?: boolean; availableCount?: number }[];
+          error?: string;
+          warning?: string;
+          sourceUnavailable?: boolean;
+        };
+        return { res, json, id };
       };
-      if (!res.ok || json.sourceUnavailable) {
-        setSlots([]);
-        setBookedOnDay(0);
-        // Keep a locked orario so Conferma still works after a transient reload error.
+
+      // One request per real chair + Chiunque for day-occupancy chips.
+      const results = await Promise.all([
+        ...chairs.map((b) => fetchOne(b.id)),
+        fetchOne(ANYONE_BARBER_ID),
+      ]);
+      const anyone = results.find((r) => r.id === ANYONE_BARBER_ID);
+      const chairRows = results.filter((r) => r.id !== ANYONE_BARBER_ID);
+
+      if (chairRows.some((r) => !r.res.ok || r.json.sourceUnavailable)) {
+        setDayTimeOptions([]);
         setSlotsState("error");
+        const fail = chairRows.find((r) => !r.res.ok || r.json.sourceUnavailable);
         setSlotsWarning(
-          publicAvailabilityMessage(json.warning || json.error) ||
+          publicAvailabilityMessage(fail?.json.warning || fail?.json.error) ||
             CALENDAR_UNAVAILABLE_IT,
         );
         return;
       }
-      const incoming = Array.isArray(json.slots) ? json.slots : [];
-      // Smart available starts only — no endless booked micro-slots.
-      const availableOnly = incoming.filter((s) => !isSlotTaken(s));
-      const bookedFromApi =
-        typeof json.bookedCount === "number"
-          ? json.bookedCount
-          : incoming.filter((s) => isSlotTaken(s)).length;
-      setBookedOnDay(bookedFromApi);
-      if (Array.isArray(json.days)) {
+
+      const options = buildDayTimeOptions(
+        chairRows.map((r) => ({
+          barberId: r.id,
+          slots: Array.isArray(r.json.slots) ? r.json.slots : [],
+        })),
+      );
+      setDayTimeOptions(options);
+
+      if (Array.isArray(anyone?.json.days)) {
         const next: Record<string, DayOccupancyChip> = {};
-        for (const row of json.days) {
+        for (const row of anyone.json.days) {
           if (row?.date) next[row.date] = { full: Boolean(row.full) };
         }
         setDayOccupancy(next);
       }
-      // Day fully booked / past: jump to the next open day with free slots.
+
+      const freeLabels = options.filter((o) => !o.fullyBooked);
       if (
-        availableOnly.length === 0 &&
+        freeLabels.length === 0 &&
         !lockedStartTime &&
-        Array.isArray(json.days)
+        Array.isArray(anyone?.json.days)
       ) {
         const nextDay =
-          json.days.find(
+          anyone!.json.days!.find(
             (d) => d.date > date && (d.availableCount ?? 0) > 0,
           ) ||
-          json.days.find(
+          anyone!.json.days!.find(
             (d) => d.date !== date && (d.availableCount ?? 0) > 0,
           );
         if (nextDay?.date) {
           emptyDayRedirectNote.current = `Nessun orario libero il ${formatItalianDate(date)}. Ti mostriamo ${formatItalianDate(nextDay.date)}.`;
           setDate(nextDay.date);
           setMonth(startOfMonth(nextDay.date));
-          setSlots([]);
+          setDayTimeOptions([]);
           setSlot(null);
           setSlotsState("loading");
           return;
         }
       }
-      setSlots(availableOnly);
+
       setSlot((curr) => {
         const want = lockedStartTime || curr?.label;
         if (!want) return curr;
-        const match = availableOnly.find(
-          (s) => s.label === want || s.start === curr?.start,
-        );
-        if (match) return match;
-        // Past orario step: keep prior object so Conferma can still POST the locked time.
+        const match = options.find((o) => o.label === want && o.bookSlot);
+        if (match?.bookSlot) return match.bookSlot;
         if (lockedStartTime && curr) return curr;
-        if (lockedStartTime) {
-          return {
-            start: "",
-            end: "",
-            label: lockedStartTime,
-            barberId,
-            available: true,
-            booked: false,
-          };
-        }
         return null;
       });
       setSlotsWarning(
-        redirectNote || publicAvailabilityMessage(json.warning) || "",
+        redirectNote ||
+          publicAvailabilityMessage(anyone?.json.warning) ||
+          "",
       );
       setSlotsState("ready");
     } catch {
-      setSlots([]);
+      setDayTimeOptions([]);
       setSlotsState("error");
       setSlotsWarning(CALENDAR_UNAVAILABLE_IT);
     }
   }, [
     date,
-    barberId,
     totals.durationMin,
     selectedIds,
     days,
     onlineBlockedReason,
     lockedStartTime,
+    staffBarbers,
   ]);
 
   useEffect(() => {
-    if (step >= 3 && totals.durationMin > 0 && !onlineBlockedReason) {
+    // Load day timeline from the calendar step onward.
+    if (step >= 2 && totals.durationMin > 0 && !onlineBlockedReason) {
       void loadSlots();
     }
   }, [step, loadSlots, totals.durationMin, onlineBlockedReason]);
@@ -418,7 +436,21 @@ export function FreshaBookingFlow({
   useEffect(() => {
     setSlot(null);
     setLockedStartTime(null);
-  }, [date, barberId, selectedIds.join("|")]);
+  }, [date, selectedIds.join("|")]);
+
+  useEffect(() => {
+    // If the chosen barber is busy at the locked time, fall back to a free chair / Chiunque.
+    if (!selectedTimeOption || !lockedStartTime) return;
+    const free = new Set(selectedTimeOption.freeBarberIds);
+    if (barberId === ANYONE_BARBER_ID && free.size > 0) return;
+    if (free.has(barberId)) return;
+    const next =
+      staffBarbers.find((b) => b.id === ANYONE_BARBER_ID && free.size > 0)?.id ||
+      selectedTimeOption.freeBarberIds[0] ||
+      barberId;
+    if (next !== barberId) setBarberId(next);
+    if (selectedTimeOption.bookSlot) setSlot(selectedTimeOption.bookSlot);
+  }, [selectedTimeOption, lockedStartTime, barberId, staffBarbers]);
 
   useEffect(() => {
     setMonth(startOfMonth(date));
@@ -435,10 +467,21 @@ export function FreshaBookingFlow({
     if (step === 1) {
       return selectedIds.length > 0 && servicesAreOnlineBookable(selectedServices);
     }
-    if (step === 2) return Boolean(barberId);
-    if (step === 3) return Boolean(date);
+    if (step === 2) return Boolean(date);
+    if (step === 3) {
+      return Boolean(
+        lockedStartTime &&
+          selectedTimeOption &&
+          !selectedTimeOption.fullyBooked &&
+          selectedTimeOption.freeBarberIds.length > 0,
+      );
+    }
     if (step === 4) {
-      return Boolean((slot && !isSlotTaken(slot)) || lockedStartTime);
+      if (!barberId || !selectedTimeOption) return false;
+      if (barberId === ANYONE_BARBER_ID) {
+        return selectedTimeOption.freeBarberIds.length > 0;
+      }
+      return selectedTimeOption.freeBarberIds.includes(barberId);
     }
     if (step === 5) {
       return (
@@ -503,7 +546,7 @@ export function FreshaBookingFlow({
           setLockedStartTime(null);
           setSlot(null);
           void loadSlots();
-          setStep(4);
+          setStep(3);
         }
         return;
       }
@@ -791,29 +834,10 @@ export function FreshaBookingFlow({
 
         {step === 2 && (
           <>
-            <h3>Scegli il barbiere</h3>
-            <div className="barber-grid">
-              {staffBarbers.map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  className={`barber-card${barberId === b.id ? " selected" : ""}`}
-                  onClick={() => setBarberId(b.id)}
-                >
-                  <span className="barber-avatar">{initials(b.name)}</span>
-                  <strong>{b.name}</strong>
-                  {b.title ? (
-                    <small style={{ color: "var(--silk)" }}>{b.title}</small>
-                  ) : null}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-
-        {step === 3 && (
-          <>
             <h3>Scegli la data</h3>
+            <p className="booking-open-note">
+              Prima il giorno, poi vedi gli orari liberi e quelli già prenotati.
+            </p>
             <div className="booking-calendar" aria-label="Calendario prenotazione">
               <div className="booking-calendar-nav">
                 <button
@@ -872,15 +896,15 @@ export function FreshaBookingFlow({
           </>
         )}
 
-        {step === 4 && (
+        {step === 3 && (
           <>
             <h3>Scegli l&apos;orario</h3>
             <p className="booking-open-note">{formatItalianDate(date)}</p>
-            {slotsState === "ready" && (slots.length > 0 || bookedOnDay > 0) ? (
+            {slotsState === "ready" && dayTimeOptions.length > 0 ? (
               <p className="slot-status">
-                {slots.length} orari liberi
-                {bookedOnDay > 0
-                  ? ` · ${bookedOnDay} già prenotati in agenda (non selezionabili)`
+                {freeSlotCount} orari liberi
+                {bookedSlotCount > 0
+                  ? ` · ${bookedSlotCount} prenotati (sbarrati)`
                   : ""}
               </p>
             ) : null}
@@ -899,31 +923,104 @@ export function FreshaBookingFlow({
                 Riprova
               </button>
             ) : null}
-            {slotsState === "ready" && slots.length === 0 && !slotsWarning && (
-              <p className="slot-status">{NO_SLOTS_IT}</p>
-            )}
-            {slots.length > 0 && (
-              <div className="slot-grid" role="list" aria-label="Orari disponibili">
-                {slots.map((s) => {
-                  const selected =
-                    lockedStartTime === s.label || slot?.start === s.start;
+            {slotsState === "ready" &&
+              freeSlotCount === 0 &&
+              !slotsWarning && (
+                <p className="slot-status">{NO_SLOTS_IT}</p>
+              )}
+            {dayTimeOptions.length > 0 && (
+              <div className="slot-grid" role="list" aria-label="Orari del giorno">
+                {dayTimeOptions.map((opt) => {
+                  const selected = lockedStartTime === opt.label;
+                  const booked = opt.fullyBooked;
                   return (
-                  <button
-                    key={s.start}
-                    type="button"
-                    className={`slot-btn${selected ? " selected" : ""}`}
-                    aria-label={s.label}
-                    onClick={() => {
-                      setSlot(s);
-                      setLockedStartTime(s.label);
-                    }}
-                  >
-                    {s.label}
-                  </button>
+                    <button
+                      key={opt.label}
+                      type="button"
+                      className={`slot-btn${selected ? " selected" : ""}${booked ? " booked" : ""}`}
+                      disabled={booked}
+                      aria-label={
+                        booked
+                          ? `${opt.label}, già prenotato`
+                          : `${opt.label}, ${opt.freeBarberIds.length} barbiere${opt.freeBarberIds.length === 1 ? "" : "i"} liber${opt.freeBarberIds.length === 1 ? "o" : "i"}`
+                      }
+                      onClick={() => {
+                        if (booked || !opt.bookSlot) return;
+                        setLockedStartTime(opt.label);
+                        setSlot(opt.bookSlot);
+                        const free = new Set(opt.freeBarberIds);
+                        setBarberId((curr) => {
+                          if (curr === ANYONE_BARBER_ID && free.size > 0) return curr;
+                          if (free.has(curr)) return curr;
+                          return (
+                            staffBarbers.find((b) => b.id === ANYONE_BARBER_ID)?.id ||
+                            opt.freeBarberIds[0] ||
+                            curr
+                          );
+                        });
+                      }}
+                    >
+                      <span
+                        className={
+                          booked ? "slot-time slot-time--struck" : "slot-time"
+                        }
+                      >
+                        {opt.label}
+                      </span>
+                      {booked ? (
+                        <span className="slot-booked-hint">Prenotato</span>
+                      ) : opt.freeBarberIds.length > 0 ? (
+                        <span className="slot-free-hint">
+                          {opt.freeBarberIds.length === 1
+                            ? "1 libero"
+                            : `${opt.freeBarberIds.length} liberi`}
+                        </span>
+                      ) : null}
+                    </button>
                   );
                 })}
               </div>
             )}
+          </>
+        )}
+
+        {step === 4 && (
+          <>
+            <h3>Scegli il barbiere</h3>
+            <p className="booking-open-note">
+              Orario {lockedStartTime || "—"} · solo chi è libero in quell&apos;ora.
+            </p>
+            <div className="barber-grid">
+              {barberChoices.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  className={`barber-card${barberId === b.id ? " selected" : ""}${b.disabled ? " busy" : ""}`}
+                  disabled={b.disabled}
+                  aria-disabled={b.disabled}
+                  onClick={() => {
+                    if (b.disabled) return;
+                    setBarberId(b.id);
+                    if (!selectedTimeOption?.bookSlot) return;
+                    setSlot(
+                      b.id === ANYONE_BARBER_ID
+                        ? selectedTimeOption.bookSlot
+                        : { ...selectedTimeOption.bookSlot, barberId: b.id },
+                    );
+                  }}
+                >
+                  <span className="barber-avatar">{initials(b.name)}</span>
+                  <strong className={b.disabled ? "barber-name--struck" : undefined}>
+                    {b.name}
+                  </strong>
+                  {b.disabled ? (
+                    <small className="barber-busy-hint">Impegnato</small>
+                  ) : b.title ? (
+                    <small style={{ color: "var(--silk)" }}>{b.title}</small>
+                  ) : null}
+                </button>
+              ))}
+            </div>
           </>
         )}
 
@@ -1095,10 +1192,10 @@ export function FreshaBookingFlow({
           </span>
           <strong>{selectedIds.length ? totals.priceLabel : "—"}</strong>
         </div>
-        {step >= 4 && (lockedStartTime || slot) ? (
+        {step >= 3 && (lockedStartTime || slot) ? (
           <p className="appointment-sidebar-when">
             {formatItalianDate(date)} · {lockedStartTime || slot?.label}
-            {barber ? ` · ${barber.name}` : ""}
+            {step >= 4 && barber ? ` · ${barber.name}` : ""}
           </p>
         ) : null}
         <a
@@ -1119,8 +1216,8 @@ export function BookingSectionNote() {
     <div className="booking-open-note booking-open-note--stack">
       <p className="booking-note-headline">Prenota già ora</p>
       <p className="booking-note-lead">
-        Scegli servizio, barbiere, data e orario — anche prima dell&apos;apertura
-        ufficiale.
+        Scegli servizio, data e orario: poi vedi chi è libero — anche prima
+        dell&apos;apertura ufficiale.
       </p>
     </div>
   );
