@@ -115,6 +115,7 @@ export function FreshaBookingFlow({
     "idle" | "loading" | "error" | "ready"
   >("idle");
   const [slotsWarning, setSlotsWarning] = useState("");
+  const [bookedOnDay, setBookedOnDay] = useState(0);
   const emptyDayRedirectNote = useRef<string>("");
   const [slot, setSlot] = useState<ApiSlot | null>(null);
   /** HH:MM locked when the client picks an orario — survives slot reloads. */
@@ -311,13 +312,16 @@ export function FreshaBookingFlow({
       const res = await fetch(`/api/availability?${params.toString()}`);
       const json = (await res.json()) as {
         slots?: ApiSlot[];
-        days?: { date: string; full?: boolean; availableCount?: number }[];
+        days?: { date: string; full?: boolean; availableCount?: number; bookedCount?: number }[];
+        availableCount?: number;
+        bookedCount?: number;
         error?: string;
         warning?: string;
         sourceUnavailable?: boolean;
       };
       if (!res.ok || json.sourceUnavailable) {
         setSlots([]);
+        setBookedOnDay(0);
         // Keep a locked orario so Conferma still works after a transient reload error.
         setSlotsState("error");
         setSlotsWarning(
@@ -329,6 +333,11 @@ export function FreshaBookingFlow({
       const incoming = Array.isArray(json.slots) ? json.slots : [];
       // Smart available starts only — no endless booked micro-slots.
       const availableOnly = incoming.filter((s) => !isSlotTaken(s));
+      const bookedFromApi =
+        typeof json.bookedCount === "number"
+          ? json.bookedCount
+          : incoming.filter((s) => isSlotTaken(s)).length;
+      setBookedOnDay(bookedFromApi);
       if (Array.isArray(json.days)) {
         const next: Record<string, DayOccupancyChip> = {};
         for (const row of json.days) {
@@ -867,6 +876,14 @@ export function FreshaBookingFlow({
           <>
             <h3>Scegli l&apos;orario</h3>
             <p className="booking-open-note">{formatItalianDate(date)}</p>
+            {slotsState === "ready" && (slots.length > 0 || bookedOnDay > 0) ? (
+              <p className="slot-status">
+                {slots.length} orari liberi
+                {bookedOnDay > 0
+                  ? ` · ${bookedOnDay} già prenotati in agenda (non selezionabili)`
+                  : ""}
+              </p>
+            ) : null}
             {slotsState === "loading" && (
               <p className="slot-status">Caricamento orari…</p>
             )}
