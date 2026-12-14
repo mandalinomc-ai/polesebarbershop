@@ -118,6 +118,9 @@ export function FreshaBookingFlow({
   const emptyDayRedirectNote = useRef<string>("");
   /** Ignore stale /api/availability responses when date/service changes mid-flight. */
   const slotsLoadGen = useRef(0);
+  /** Last date we successfully painted Orario for — avoid reload loops. */
+  const slotsLoadedDateRef = useRef<string | null>(null);
+  const lockedStartTimeRef = useRef<string | null>(null);
   const [slot, setSlot] = useState<ApiSlot | null>(null);
   /** HH:MM locked when the client picks an orario — survives slot reloads. */
   const [lockedStartTime, setLockedStartTime] = useState<string | null>(null);
@@ -316,12 +319,23 @@ export function FreshaBookingFlow({
     if (!date || totals.durationMin <= 0 || onlineBlockedReason) return;
     const gen = ++slotsLoadGen.current;
     const requestDate = date;
-    setSlotsState("loading");
+    const hadOptions = slotsLoadedDateRef.current === requestDate;
+    // Only show the blocking "Caricamento…" when we have nothing to display yet.
+    if (!hadOptions) {
+      setSlotsState("loading");
+      setDayTimeOptions([]);
+    }
     setSlotsWarning("");
     try {
       const redirectNote = emptyDayRedirectNote.current;
       emptyDayRedirectNote.current = "";
       const chairs = realStaff(staffBarbers);
+      if (!chairs.length) {
+        setDayTimeOptions([]);
+        setSlotsState("error");
+        setSlotsWarning(CALENDAR_UNAVAILABLE_IT);
+        return;
+      }
       const summaryDates = days.map((d) => d.date).join(",");
       const fetchOne = async (id: string, withSummary: boolean) => {
         const params = new URLSearchParams({
@@ -330,21 +344,28 @@ export function FreshaBookingFlow({
           serviceIds: selectedIds.join(","),
           duration: String(totals.durationMin),
         });
-        // summaryDates is expensive (many days) — only for Chiunque occupancy chips.
+        // summaryDates is expensive — only for Chiunque occupancy chips.
         if (withSummary) params.set("summaryDates", summaryDates);
-        const res = await fetch(`/api/availability?${params.toString()}`);
-        const json = (await res.json()) as {
-          slots?: ApiSlot[];
-          days?: { date: string; full?: boolean; availableCount?: number }[];
-          error?: string;
-          warning?: string;
-          sourceUnavailable?: boolean;
-        };
-        return { res, json, id };
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 20000);
+        try {
+          const res = await fetch(`/api/availability?${params.toString()}`, {
+            signal: controller.signal,
+          });
+          const json = (await res.json()) as {
+            slots?: ApiSlot[];
+            days?: { date: string; full?: boolean; availableCount?: number }[];
+            error?: string;
+            warning?: string;
+            sourceUnavailable?: boolean;
+          };
+          return { res, json, id };
+        } finally {
+          window.clearTimeout(timer);
+        }
       };
 
-      // Progressive merge: a slow chair (e.g. Felice with many bookings) must not
-      // block the whole Orario grid — paint as each chair returns, then finalize.
+      // Progressive merge: paint as each chair returns (slow chairs must not block UI).
       const chairSlots = new Map<string, ApiSlot[]>();
       const paint = () => {
         if (gen !== slotsLoadGen.current) return;
@@ -355,33 +376,59 @@ export function FreshaBookingFlow({
           })),
         );
         setDayTimeOptions(options);
+        const locked = lockedStartTimeRef.current;
         setSlot((curr) => {
-          const want = lockedStartTime || curr?.label;
+          const want = locked || curr?.label;
           if (!want) return curr;
           const match = options.find((o) => o.label === want && o.bookSlot);
           if (match?.bookSlot) return match.bookSlot;
-          if (lockedStartTime && curr) return curr;
+          if (locked && curr) return curr;
           return null;
         });
-        if (options.length) setSlotsState("ready");
+        if (options.length) {
+          slotsLoadedDateRef.current = requestDate;
+          setSlotsState("ready");
+        }
         return options;
       };
 
       const chairFetches = chairs.map(async (b) => {
-        const row = await fetchOne(b.id, false);
-        if (gen !== slotsLoadGen.current) return row;
-        if (row.res.ok && !row.json.sourceUnavailable) {
-          chairSlots.set(b.id, Array.isArray(row.json.slots) ? row.json.slots : []);
-          paint();
+        try {
+          const row = await fetchOne(b.id, false);
+          if (gen !== slotsLoadGen.current) return row;
+          if (row.res.ok && !row.json.sourceUnavailable) {
+            chairSlots.set(
+              b.id,
+              Array.isArray(row.json.slots) ? row.json.slots : [],
+            );
+            paint();
+          }
+          return row;
+        } catch {
+          return {
+            res: { ok: false } as Response,
+            json: { sourceUnavailable: true },
+            id: b.id,
+          };
         }
-        return row;
       });
-      const anyonePromise = fetchOne(ANYONE_BARBER_ID, true);
 
-      const [chairRows, anyone] = await Promise.all([
-        Promise.all(chairFetches),
-        anyonePromise,
-      ]);
+      // Occupancy chips in background — never block Orario on summaryDates.
+      void fetchOne(ANYONE_BARBER_ID, true)
+        .then((anyone) => {
+          if (gen !== slotsLoadGen.current) return;
+          if (!Array.isArray(anyone.json.days)) return;
+          const next: Record<string, DayOccupancyChip> = {};
+          for (const row of anyone.json.days) {
+            if (row?.date) next[row.date] = { full: Boolean(row.full) };
+          }
+          setDayOccupancy(next);
+        })
+        .catch(() => {
+          /* occupancy is optional */
+        });
+
+      const chairRows = await Promise.all(chairFetches);
       if (gen !== slotsLoadGen.current) return;
 
       if (
@@ -389,6 +436,7 @@ export function FreshaBookingFlow({
         chairSlots.size === 0
       ) {
         setDayTimeOptions([]);
+        slotsLoadedDateRef.current = null;
         setSlotsState("error");
         const fail = chairRows.find((r) => !r.res.ok || r.json.sourceUnavailable);
         setSlotsWarning(
@@ -399,32 +447,14 @@ export function FreshaBookingFlow({
       }
 
       const options = paint() || [];
-
-      if (Array.isArray(anyone?.json.days)) {
-        const next: Record<string, DayOccupancyChip> = {};
-        for (const row of anyone.json.days) {
-          if (row?.date) next[row.date] = { full: Boolean(row.full) };
-        }
-        setDayOccupancy(next);
-      }
-
       const freeLabels = options.filter((o) => !o.fullyBooked);
-      if (
-        freeLabels.length === 0 &&
-        !lockedStartTime &&
-        Array.isArray(anyone?.json.days)
-      ) {
-        const nextDay =
-          anyone!.json.days!.find(
-            (d) => d.date > requestDate && (d.availableCount ?? 0) > 0,
-          ) ||
-          anyone!.json.days!.find(
-            (d) => d.date !== requestDate && (d.availableCount ?? 0) > 0,
-          );
-        if (nextDay?.date) {
-          emptyDayRedirectNote.current = `Nessun orario libero il ${formatItalianDate(requestDate)}. Ti mostriamo ${formatItalianDate(nextDay.date)}.`;
-          setDate(nextDay.date);
-          setMonth(startOfMonth(nextDay.date));
+      if (freeLabels.length === 0 && !lockedStartTimeRef.current) {
+        const nextChip = days.find((d) => d.date > requestDate);
+        if (nextChip?.date) {
+          emptyDayRedirectNote.current = `Nessun orario libero il ${formatItalianDate(requestDate)}. Ti mostriamo ${formatItalianDate(nextChip.date)}.`;
+          setDate(nextChip.date);
+          setMonth(startOfMonth(nextChip.date));
+          slotsLoadedDateRef.current = null;
           setDayTimeOptions([]);
           setSlot(null);
           setSlotsState("loading");
@@ -432,15 +462,13 @@ export function FreshaBookingFlow({
         }
       }
 
-      setSlotsWarning(
-        redirectNote ||
-          publicAvailabilityMessage(anyone?.json.warning) ||
-          "",
-      );
+      setSlotsWarning(redirectNote || "");
+      slotsLoadedDateRef.current = requestDate;
       setSlotsState("ready");
     } catch {
       if (gen !== slotsLoadGen.current) return;
       setDayTimeOptions([]);
+      slotsLoadedDateRef.current = null;
       setSlotsState("error");
       setSlotsWarning(CALENDAR_UNAVAILABLE_IT);
     }
@@ -450,20 +478,34 @@ export function FreshaBookingFlow({
     selectedIds,
     days,
     onlineBlockedReason,
-    lockedStartTime,
     staffBarbers,
   ]);
 
   useEffect(() => {
-    // Load day timeline from the calendar step onward.
-    if (step >= 2 && totals.durationMin > 0 && !onlineBlockedReason) {
-      void loadSlots();
-    }
-  }, [step, loadSlots, totals.durationMin, onlineBlockedReason]);
+    lockedStartTimeRef.current = lockedStartTime;
+  }, [lockedStartTime]);
+
+  useEffect(() => {
+    // Load once per date/service from the calendar step onward — do not reload
+    // on every step change or orario lock (that left the UI stuck on loading).
+    if (step < 2 || totals.durationMin <= 0 || onlineBlockedReason) return;
+    if (slotsLoadedDateRef.current === date && dayTimeOptions.length > 0) return;
+    void loadSlots();
+  }, [
+    step,
+    date,
+    selectedIds.join("|"),
+    loadSlots,
+    totals.durationMin,
+    onlineBlockedReason,
+    dayTimeOptions.length,
+  ]);
 
   useEffect(() => {
     setSlot(null);
     setLockedStartTime(null);
+    lockedStartTimeRef.current = null;
+    slotsLoadedDateRef.current = null;
     setDayTimeOptions([]);
     setSlotsState("loading");
   }, [date, selectedIds.join("|")]);
@@ -938,9 +980,9 @@ export function FreshaBookingFlow({
                   : ""}
               </p>
             ) : null}
-            {slotsState === "loading" && (
+            {slotsState === "loading" && dayTimeOptions.length === 0 ? (
               <p className="slot-status">Caricamento orari…</p>
-            )}
+            ) : null}
             {slotsWarning ? (
               <p className="slot-status">{slotsWarning}</p>
             ) : null}
