@@ -587,15 +587,15 @@ export function GestionalePanel() {
                     onClick={() => void toggleOfflineDay(b.id)}
                     title={
                       offline
-                        ? `${b.name} offline — clicca per rimettere online`
-                        : `${b.name} online — clicca per giornata offline`
+                        ? `${b.name} è offline oggi — clicca per rimettere online`
+                        : `${b.name} è online oggi — clicca per giornata offline`
                     }
                   >
                     {offlineBusy === b.id
                       ? "…"
                       : offline
-                        ? `${b.name}: Online`
-                        : `${b.name}: Offline`}
+                        ? `${b.name}: Offline`
+                        : `${b.name}: Online`}
                   </button>
                 );
               })}
