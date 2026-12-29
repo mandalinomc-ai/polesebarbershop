@@ -30,6 +30,22 @@ function parseTimeParts(time: string): { h: number; min: number } {
   return { h: Number(match[1]), min: Number(match[2]) };
 }
 
+const formatterCache = new Map<string, Intl.DateTimeFormat>();
+
+/** Reuse formatters: constructing Intl.DateTimeFormat on every slot made Orario scans stall. */
+function cachedFormatter(
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const key = `${locale}|${options.timeZone}|${options.year ?? ""}|${options.month ?? ""}|${options.day ?? ""}|${options.hour ?? ""}|${options.minute ?? ""}|${options.second ?? ""}|${options.hourCycle ?? ""}`;
+  let formatter = formatterCache.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options);
+    formatterCache.set(key, formatter);
+  }
+  return formatter;
+}
+
 /**
  * Convert a civil wall clock in `timeZone` (default Europe/Rome) to a UTC Date.
  * Handles DST by measuring the zone offset twice.
@@ -44,7 +60,7 @@ export function wallTimeToUtc(
   const utcGuess = Date.UTC(y, m - 1, d, h, min, 0);
 
   const asWallUtc = (ms: number): number => {
-    const parts = new Intl.DateTimeFormat("en-US", {
+    const parts = cachedFormatter("en-US", {
       timeZone,
       year: "numeric",
       month: "2-digit",
@@ -79,7 +95,7 @@ export function formatWallTime(
   instant: Date,
   timeZone: string = TIMEZONE,
 ): string {
-  const parts = new Intl.DateTimeFormat("en-GB", {
+  const parts = cachedFormatter("en-GB", {
     timeZone,
     hour: "2-digit",
     minute: "2-digit",
@@ -94,7 +110,7 @@ export function formatWallDate(
   instant: Date,
   timeZone: string = TIMEZONE,
 ): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
+  const parts = cachedFormatter("en-CA", {
     timeZone,
     year: "numeric",
     month: "2-digit",

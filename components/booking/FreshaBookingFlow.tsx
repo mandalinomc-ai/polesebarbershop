@@ -468,31 +468,38 @@ export function FreshaBookingFlow({
       }
     })();
 
-    // Occupancy chips in background (optional).
-    void (async () => {
-      try {
-        const params = new URLSearchParams({
-          date: requestDate,
-          barberId: ANYONE_BARBER_ID,
-          serviceIds,
-          duration: String(totals.durationMin),
-          summaryDates: openDays.map((d) => d.date).join(","),
-        });
-        const res = await fetch(`/api/availability?${params.toString()}`);
-        if (!res.ok || !isLive()) return;
-        const json = (await res.json()) as {
-          days?: { date: string; full?: boolean }[];
-        };
-        if (!Array.isArray(json.days)) return;
-        const next: Record<string, DayOccupancyChip> = {};
-        for (const row of json.days) {
-          if (row?.date) next[row.date] = { full: Boolean(row.full) };
+    // Occupancy chips after the chair slots, so the 42-day scan cannot delay Orario.
+    const occupancyTimer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          if (!isLive()) return;
+          const params = new URLSearchParams({
+            date: requestDate,
+            barberId: ANYONE_BARBER_ID,
+            serviceIds,
+            duration: String(totals.durationMin),
+            summaryDates: openDays.map((d) => d.date).join(","),
+          });
+          const res = await fetch(`/api/availability?${params.toString()}`);
+          if (!res.ok || !isLive()) return;
+          const json = (await res.json()) as {
+            days?: { date: string; full?: boolean }[];
+          };
+          if (!Array.isArray(json.days)) return;
+          const next: Record<string, DayOccupancyChip> = {};
+          for (const row of json.days) {
+            if (row?.date) next[row.date] = { full: Boolean(row.full) };
+          }
+          setDayOccupancy(next);
+        } catch {
+          /* optional */
         }
-        setDayOccupancy(next);
-      } catch {
-        /* optional */
-      }
-    })();
+      })();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(occupancyTimer);
+    };
   }, [
     step,
     date,

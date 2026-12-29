@@ -103,6 +103,7 @@ export async function runSoloFeliceMigration(): Promise<SoloFeliceMigrateResult>
     remainingDavide: 0,
   };
   if (!isSupabaseConfigured()) return result;
+  if (maintenanceStarted) return result;
 
   const db = getSupabaseAdmin();
   if (!db) return result;
