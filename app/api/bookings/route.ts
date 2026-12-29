@@ -223,8 +223,7 @@ export async function POST(request: Request) {
     getBookingConfirmWhatsAppUrl(confirmCopy);
   const confirmMessage = getCustomerConfirmMessage(confirmCopy);
 
-  // Email disabled (BOOKING_EMAIL_DISABLED) — no SMTP attempts, no failure warnings.
-  await sendBookingEmails({
+  const mail = await sendBookingEmails({
     customerEmail: body.email,
     customer: customerConfirmEmail({
       firstName: body.firstName,
@@ -258,8 +257,10 @@ export async function POST(request: Request) {
   return NextResponse.json({
     ok: true,
     persisted,
-    emailSent: true,
-    ownerNotified: true,
+    emailSent: Boolean(mail.customer.ok && !mail.customer.skipped),
+    ownerNotified: Boolean(
+      mail.owner.results.some((item) => item.result.ok && !item.result.skipped),
+    ),
     confirmViaWhatsApp: true,
     customerWhatsAppUrl: customerConfirmWhatsAppUrl,
     salonWhatsAppUrl: whatsappUrl,

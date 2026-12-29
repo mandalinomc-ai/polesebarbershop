@@ -61,6 +61,10 @@ export default function CookiePolicyPage() {
             <li>Hosting VPS (Aruba Cloud) / reverse proxy Nginx — consegna del sito</li>
             <li>Supabase — database prenotazioni (nessun cookie di marketing)</li>
             <li>Gmail SMTP — email di conferma</li>
+            <li>
+              WhatsApp (Meta) — solo se apri il promemoria o il contatto
+              WhatsApp; il messaggio parte se lo invii tu
+            </li>
             <li>Google Maps — link/mappa per raggiungere il salone</li>
             <li>Tipografie — self-hosted via next/font (nessun CDN Google Fonts)</li>
             <li>Let&apos;s Encrypt — certificato HTTPS</li>

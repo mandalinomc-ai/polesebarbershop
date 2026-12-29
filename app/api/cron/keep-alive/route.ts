@@ -52,5 +52,23 @@ export async function GET(request: Request) {
   const { runSoloFeliceMigration } = await import("@/lib/solo-felice-migrate");
   const soloFelice = await runSoloFeliceMigration();
 
-  return NextResponse.json({ status: "ok", maintenance, soloFelice }, { status: 200 });
+  // Anonymization changes stored personal data. Run it only when the cron
+  // secret is set and this request presented it. An open endpoint must not
+  // be able to trigger the cleanup.
+  let retention: unknown = { skipped: true, reason: "cron_secret_required" };
+  if (secret) {
+    try {
+      const { runRetentionCleanup } = await import("@/lib/retention-cleanup");
+      retention = await runRetentionCleanup(db);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "retention failed";
+      console.error("[cron/keep-alive] retention cleanup failed", message);
+      return NextResponse.json(
+        { status: "error", message: "Retention cleanup failed.", maintenance, soloFelice },
+        { status: 503 },
+      );
+    }
+  }
+
+  return NextResponse.json({ status: "ok", maintenance, soloFelice, retention }, { status: 200 });
 }

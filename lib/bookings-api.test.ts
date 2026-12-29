@@ -79,7 +79,7 @@ describe("POST /api/bookings", () => {
     const res = await postBooking(payload({ gdprConsent: false }));
     expect(res.status).toBe(400);
     const json = (await res.json()) as { error: string };
-    expect(json.error).toMatch(/consenso/i);
+    expect(json.error).toMatch(/informativa privacy/i);
   });
 
   it("rejects Razor Taper and Skin Fade as bookable leftover services", async () => {
@@ -120,7 +120,7 @@ describe("POST /api/bookings — validation (no calendar)", () => {
     const res = await postBooking(payload({ gdprConsent: false }));
     expect(res.status).toBe(400);
     const json = (await res.json()) as { error: string };
-    expect(json.error).toMatch(/consenso/i);
+    expect(json.error).toMatch(/informativa privacy/i);
   });
 
   it("rejects Razor Taper and Skin Fade as bookable leftover services", async () => {
