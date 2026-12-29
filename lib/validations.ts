@@ -43,7 +43,7 @@ export const bookingSchema = z.object({
     .transform((v) => v.toLowerCase()),
   phone: italianPhoneSchema,
   gdprConsent: z.literal(true, {
-    errorMap: () => ({ message: "Il consenso privacy è obbligatorio" }),
+    errorMap: () => ({ message: "Conferma di aver letto l'informativa privacy." }),
   }),
   notes: z.string().trim().max(500).optional(),
   /** Invisible honeypot — must stay empty. Bots that fill it are rejected silently. */

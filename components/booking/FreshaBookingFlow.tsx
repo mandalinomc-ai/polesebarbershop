@@ -1163,8 +1163,8 @@ export function FreshaBookingFlow({
                   required
                 />
                 <span>
-                  Acconsento al trattamento dei dati per la prenotazione, ai
-                  sensi del GDPR (UE 2016/679).{" "}
+                  Ho letto l&apos;informativa privacy. I dati servono a gestire
+                  la prenotazione.{" "}
                   <a href="/privacy-policy">Informativa privacy</a>.
                 </span>
               </label>

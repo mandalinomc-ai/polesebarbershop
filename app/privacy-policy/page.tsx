@@ -23,24 +23,25 @@ export default function PrivacyPage() {
           </p>
           <p>
             Questa informativa descrive i trattamenti effettuati tramite il sito{" "}
-            {SITE.siteUrl}. Non costituisce una dichiarazione di conformità
-            assoluta: restano aperti gli adempimenti elencati in documentazione
-            interna (es. DPO, registro trattamenti) ove applicabili.
+            {SITE.siteUrl}.
           </p>
 
           <h2>Dati raccolti</h2>
           <p>
             Per le prenotazioni online trattiamo nome, cognome, email, numero di
             telefono e dettagli dell&apos;appuntamento (servizi, barbiere, data e
-            ora). Il consenso è richiesto tramite checkbox obbligatorio prima
-            della conferma. Eventuali note libere sono facoltative.
+            ora). Prima della conferma chiediamo di confermare di aver letto
+            questa informativa, con una casella obbligatoria. La casella attesta
+            che l&apos;informativa è stata mostrata. Non è un consenso: i dati
+            servono a gestire la prenotazione. Eventuali note libere sono
+            facoltative.
           </p>
 
           <h2>Finalità e base giuridica</h2>
           <ul>
             <li>Esecuzione del contratto/precontratto di prenotazione (art. 6.1.b).</li>
             <li>Obblighi contabili e fiscali ove applicabili (art. 6.1.c).</li>
-            <li>Invio della conferma e del file calendario .ics (art. 6.1.b).</li>
+            <li>Invio della conferma via email e del file calendario .ics (art. 6.1.b).</li>
             <li>
               Sicurezza del servizio (limitazione abusi, rate limit) — legittimo
               interesse (art. 6.1.f), bilanciato e non invasivo.
@@ -49,9 +50,13 @@ export default function PrivacyPage() {
 
           <h2>Conservazione</h2>
           <p>
-            I dati degli appuntamenti sono conservati per il tempo necessario alla
-            prestazione e agli obblighi di legge, e comunque non oltre 24 mesi
-            dalla data dell&apos;appuntamento, salvo obblighi fiscali diversi.
+            I dati identificativi dell&apos;appuntamento (nome, cognome, email,
+            telefono, note e link di gestione) sono rimossi 24 mesi dopo la data
+            dell&apos;appuntamento. Restano data, servizio, importo, barbiere e
+            stato, senza dati che identificano la persona, se servono per
+            obblighi contabili e fiscali. Anagrafica e note del gestionale
+            seguono la stessa regola se non c&apos;è un appuntamento negli
+            ultimi 24 mesi.
           </p>
 
           <h2>Destinatari e servizi tecnici utilizzati</h2>
@@ -62,8 +67,8 @@ export default function PrivacyPage() {
           </p>
           <ul>
             <li>
-              <strong>Vercel</strong> — hosting e distribuzione del sito
-              (infrastruttura cloud; dati di log tecnici di richiesta).
+              <strong>Aruba Cloud</strong> — hosting del sito su VPS, con
+              reverse proxy Nginx (log tecnici di richiesta).
             </li>
             <li>
               <strong>Supabase</strong> — database delle prenotazioni e
@@ -73,6 +78,13 @@ export default function PrivacyPage() {
             <li>
               <strong>Gmail SMTP</strong> (Google) — invio email di conferma e
               avvisi al salone, con allegato calendario .ics.
+            </li>
+            <li>
+              <strong>WhatsApp (Meta)</strong> — solo se apri il pulsante di
+              promemoria o il contatto WhatsApp. Il sito non invia il messaggio
+              da solo: si apre la chat e il messaggio parte se lo invii tu. In
+              quel caso i dati del messaggio sono trattati anche da WhatsApp,
+              secondo le sue condizioni.
             </li>
             <li>
               <strong>Google Maps</strong> — link/mappa per raggiungere il salone
@@ -85,14 +97,14 @@ export default function PrivacyPage() {
           </ul>
           <p>
             Trasferimenti extra-UE, se previsti dal fornitore, avvengono secondo le
-            garanzie del fornitore (es. clausole contrattuali standard). Dettagli
-            e lacune documentali: vedi anche{" "}
+            garanzie del fornitore (es. clausole contrattuali standard). Maggiori
+            dettagli sui cookie: vedi anche{" "}
             <a href="/cookie-policy">Cookie policy</a>.
           </p>
 
           <h2>Cookie</h2>
           <p>
-            Usiamo cookie tecnici necessari e, previo consenso, un cookie di
+            Usiamo cookie tecnici necessari e, se accetti, un cookie di
             preferenza per ricordare la scelta sul banner. Nessun cookie di
             profilazione pubblicitaria.{" "}
             <a href="/cookie-policy">Informativa cookie</a> —{" "}
