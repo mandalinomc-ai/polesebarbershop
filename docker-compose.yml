@@ -20,6 +20,9 @@ services:
       - NODE_ENV=production
       - PORT=3000
       - HOSTNAME=0.0.0.0
+      - OWNER_MAIL_DIR=/data/owner-mail
+    volumes:
+      - ./data/owner-mail:/data/owner-mail
     expose:
       - "3000"
     networks:

@@ -18,5 +18,6 @@ tsconfig.tsbuildinfo
 !.env.example
 !.env.production.example
 backups/
+data/owner-mail/
 deploy/certbot/conf/
 deploy/certbot/www/

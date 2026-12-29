@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { clientKey } from "@/lib/crm";
 
-export const RETENTION_MONTHS = 24;
+/** Client history stays this long after the last appointment. */
+export const RETENTION_YEARS = 10;
 export const ANONYMIZED_FIRST_NAME = "Cliente";
 export const ANONYMIZED_LAST_NAME = "rimosso";
 
@@ -26,10 +27,10 @@ type AppointmentPersonal = {
   starts_at: string;
 };
 
-/** Instant 24 months before `now` (UTC calendar months). */
+/** Instant 10 years before `now`. */
 export function retentionCutoff(now = new Date()): Date {
   const cutoff = new Date(now.getTime());
-  cutoff.setUTCMonth(cutoff.getUTCMonth() - RETENTION_MONTHS);
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - RETENTION_YEARS);
   return cutoff;
 }
 
@@ -74,10 +75,20 @@ async function fetchPages<T>(
   return rows;
 }
 
+function rowKey(row: AppointmentPersonal) {
+  return clientKey({
+    id: row.id,
+    firstName: row.customer_first_name,
+    lastName: row.customer_last_name,
+    phone: row.customer_phone,
+    email: row.customer_email,
+  });
+}
+
 /**
- * Remove identifying booking data older than 24 months.
- * Keeps date, service, price, barber and status for accounting.
- * Does not delete current appointments.
+ * Keep a client's appointments while that client has visited in the last 10 years.
+ * After 10 years without a visit, remove identifying fields and keep
+ * date, service, price, barber and status for accounting.
  */
 export async function runRetentionCleanup(
   db: SupabaseClient,
@@ -87,20 +98,32 @@ export async function runRetentionCleanup(
   const cutoffIso = cutoff.toISOString();
   const cutoffDate = cutoffIso.slice(0, 10);
 
-  const stale = await fetchPages<AppointmentPersonal>(async (from, to) => {
+  const appointments = await fetchPages<AppointmentPersonal>(async (from, to) => {
     const { data, error } = await db
       .from("appointments")
       .select(
         "id, customer_first_name, customer_last_name, customer_email, customer_phone, notes, manage_token, starts_at",
       )
-      .lt("starts_at", cutoffIso)
       .order("starts_at", { ascending: true })
       .range(from, to);
     return { data: data as AppointmentPersonal[] | null, error };
   });
 
+  const lastVisit = new Map<string, string>();
+  for (const row of appointments) {
+    const key = rowKey(row);
+    const prev = lastVisit.get(key);
+    if (!prev || row.starts_at > prev) lastVisit.set(key, row.starts_at);
+  }
+
+  const activeKeys = new Set<string>();
+  for (const [key, startsAt] of lastVisit) {
+    if (startsAt >= cutoffIso) activeKeys.add(key);
+  }
+
   let appointmentsAnonymized = 0;
-  for (const row of stale) {
+  for (const row of appointments) {
+    if (activeKeys.has(rowKey(row))) continue;
     if (!appointmentNeedsAnonymization(row)) continue;
     const { error } = await db
       .from("appointments")
@@ -113,8 +136,7 @@ export async function runRetentionCleanup(
         gdpr_consent_at: null,
         manage_token: anonymizedManageToken(row.id),
       })
-      .eq("id", row.id)
-      .lt("starts_at", cutoffIso);
+      .eq("id", row.id);
     if (error) throw new Error(error.message);
     appointmentsAnonymized += 1;
   }
@@ -169,34 +191,6 @@ export async function runRetentionCleanup(
     if (error) throw new Error(error.message);
     subscriptionsAnonymized += 1;
   }
-
-  const recent = await fetchPages<{
-    id: string;
-    customer_first_name: string;
-    customer_last_name: string;
-    customer_email: string;
-    customer_phone: string;
-  }>(async (from, to) => {
-    const { data, error } = await db
-      .from("appointments")
-      .select("id, customer_first_name, customer_last_name, customer_email, customer_phone")
-      .gte("starts_at", cutoffIso)
-      .order("id", { ascending: true })
-      .range(from, to);
-    return { data, error };
-  });
-
-  const activeKeys = new Set(
-    recent.map((row) =>
-      clientKey({
-        id: row.id,
-        firstName: row.customer_first_name,
-        lastName: row.customer_last_name,
-        phone: row.customer_phone,
-        email: row.customer_email,
-      }),
-    ),
-  );
 
   const profilesRemoved = await removeStaleKeyedRows(db, "customer_profiles", activeKeys, cutoffIso);
   const notesRemoved = await removeStaleKeyedRows(db, "customer_notes", activeKeys, cutoffIso);

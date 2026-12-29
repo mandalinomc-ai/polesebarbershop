@@ -41,6 +41,11 @@ export default function PrivacyPage() {
           <ul>
             <li>Esecuzione del contratto/precontratto di prenotazione (art. 6.1.b).</li>
             <li>Obblighi contabili e fiscali ove applicabili (art. 6.1.c).</li>
+            <li>
+              Storico clienti e report annuale al titolare, per riconoscere i
+              clienti abituali e sapere quanto hanno speso — legittimo interesse
+              (art. 6.1.f). Il report arriva solo all&apos;email del salone.
+            </li>
             <li>Invio della conferma via email e del file calendario .ics (art. 6.1.b).</li>
             <li>
               Sicurezza del servizio (limitazione abusi, rate limit) — legittimo
@@ -50,13 +55,14 @@ export default function PrivacyPage() {
 
           <h2>Conservazione</h2>
           <p>
-            I dati identificativi dell&apos;appuntamento (nome, cognome, email,
-            telefono, note e link di gestione) sono rimossi 24 mesi dopo la data
-            dell&apos;appuntamento. Restano data, servizio, importo, barbiere e
-            stato, senza dati che identificano la persona, se servono per
-            obblighi contabili e fiscali. Anagrafica e note del gestionale
-            seguono la stessa regola se non c&apos;è un appuntamento negli
-            ultimi 24 mesi.
+            I dati dei clienti restano nel gestionale per 10 anni
+            dall&apos;ultimo appuntamento, così il salone può riconoscere i
+            clienti abituali e ricostruire le visite e la spesa. Una volta
+            l&apos;anno il titolare riceve sulla email del salone il report e
+            l&apos;elenco clienti. Dopo 10 anni senza visite, nome, cognome,
+            email, telefono, note e link di gestione sono rimossi. Restano
+            data, servizio, importo, barbiere e stato, se servono per obblighi
+            contabili e fiscali.
           </p>
 
           <h2>Destinatari e servizi tecnici utilizzati</h2>

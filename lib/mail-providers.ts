@@ -3,6 +3,27 @@ import { getAdminEmail, isResendTestFrom, SITE } from "./site-config";
 
 const FORMSUBMIT_HOST = ["formsubmit", "co"].join(".");
 
+function mailAttachments(
+  ics?: { filename: string; content: string },
+  files?: { filename: string; content: string; contentType: string }[],
+) {
+  const attachments = [
+    ...(ics
+      ? [{
+          filename: ics.filename,
+          content: ics.content,
+          contentType: "text/calendar; charset=utf-8",
+        }]
+      : []),
+    ...(files || []).map((file) => ({
+      filename: file.filename,
+      content: file.content,
+      contentType: file.contentType,
+    })),
+  ];
+  return attachments.length ? attachments : undefined;
+}
+
 export function isMailgunConfigured(): boolean {
   const key = process.env.MAILGUN_API_KEY?.trim() || "";
   const domain = process.env.MAILGUN_DOMAIN?.trim() || "";
@@ -73,6 +94,7 @@ export async function sendViaSmtp(opts: {
   text?: string;
   replyTo?: string;
   ics?: { filename: string; content: string };
+  files?: { filename: string; content: string; contentType: string }[];
 }): Promise<ProviderSendResult> {
   if (!isSmtpConfigured()) {
     return { ok: false, provider: "smtp", error: "SMTP non configurato." };
@@ -97,13 +119,7 @@ export async function sendViaSmtp(opts: {
       subject: opts.subject,
       html: opts.html,
       text: opts.text,
-      attachments: opts.ics
-        ? [{
-            filename: opts.ics.filename,
-            content: opts.ics.content,
-            contentType: "text/calendar; charset=utf-8",
-          }]
-        : undefined,
+      attachments: mailAttachments(opts.ics, opts.files),
     });
     return { ok: true, provider: "smtp", id: info.messageId };
   } catch (error) {
@@ -119,6 +135,7 @@ export async function sendViaGmail(opts: {
   text?: string;
   replyTo?: string;
   ics?: { filename: string; content: string };
+  files?: { filename: string; content: string; contentType: string }[];
 }): Promise<ProviderSendResult> {
   if (!isGmailSmtpConfigured()) {
     return { ok: false, provider: "gmail", error: "Gmail non configurato." };
@@ -139,13 +156,7 @@ export async function sendViaGmail(opts: {
       subject: opts.subject,
       html: opts.html,
       text: opts.text,
-      attachments: opts.ics
-        ? [{
-            filename: opts.ics.filename,
-            content: opts.ics.content,
-            contentType: "text/calendar; charset=utf-8",
-          }]
-        : undefined,
+      attachments: mailAttachments(opts.ics, opts.files),
     });
     return { ok: true, provider: "gmail", id: info.messageId };
   } catch (error) {

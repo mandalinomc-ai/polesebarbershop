@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import {
+  annualReportYear,
+  archiveDue,
+  birthdayDue,
+  buildOwnerReport,
+  milestoneDue,
+} from "./owner-mail";
+
+describe("owner mail schedule", () => {
+  it("sends birthday wishes on and after 21 November, once a year", () => {
+    expect(birthdayDue("2026-11-20", {})).toBeNull();
+    expect(birthdayDue("2026-11-21", {})).toBe("birthday-2026");
+    expect(birthdayDue("2026-11-25", { "birthday-2026": "sent" })).toBeNull();
+  });
+
+  it("sends the previous year report from 2 January", () => {
+    expect(annualReportYear("2027-01-01", {})).toBeNull();
+    expect(annualReportYear("2027-01-02", {})).toBe(2026);
+    expect(annualReportYear("2027-01-10", { "annual-2026": "sent" })).toBeNull();
+  });
+
+  it("congratulates once at 10,000 booked appointments", () => {
+    expect(milestoneDue(9999, {})).toBeNull();
+    expect(milestoneDue(10000, {})).toBe("milestone-10000");
+    expect(milestoneDue(10040, { "milestone-10000": "sent" })).toBeNull();
+  });
+
+  it("sends the opening archive only once", () => {
+    expect(archiveDue({})).toBe("archive-opening");
+    expect(archiveDue({ "archive-opening": "sent" })).toBeNull();
+  });
+});
+
+describe("owner report", () => {
+  it("keeps client spend and agenda rows for a later reload", () => {
+    const report = buildOwnerReport(
+      [
+        {
+          id: "a1",
+          status: "confirmed",
+          barber_id: "felice",
+          service_ids: ["taglio-standard"],
+          services_snapshot: [{ name: "Taglio Standard" }],
+          customer_first_name: "Mario",
+          customer_last_name: "Rossi",
+          customer_email: "mario@example.com",
+          customer_phone: "+393331112233",
+          starts_at: "2026-09-08T07:00:00.000Z",
+          ends_at: "2026-09-08T07:30:00.000Z",
+          duration_min: 30,
+          price_cents: 1500,
+          is_walk_in: false,
+          notes: null,
+        },
+      ],
+      "all",
+    );
+    expect(report.booked).toBe(1);
+    expect(report.revenueCents).toBe(1500);
+    expect(report.files[0]?.content).toContain("Mario");
+    expect(report.files[0]?.content).toContain("15,00");
+    expect(report.files[1]?.content).toContain("Taglio Standard");
+  });
+});

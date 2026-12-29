@@ -52,11 +52,22 @@ export async function GET(request: Request) {
   const { runSoloFeliceMigration } = await import("@/lib/solo-felice-migrate");
   const soloFelice = await runSoloFeliceMigration();
 
-  // Anonymization changes stored personal data. Run it only when the cron
-  // secret is set and this request presented it. An open endpoint must not
-  // be able to trigger the cleanup.
+  // Owner mail and anonymization change stored data or send the salon inbox.
+  // Run them only when the cron secret is set and this request presented it.
+  let ownerMail: unknown = { skipped: true, reason: "cron_secret_required" };
   let retention: unknown = { skipped: true, reason: "cron_secret_required" };
   if (secret) {
+    try {
+      const { runOwnerMail } = await import("@/lib/owner-mail");
+      ownerMail = await runOwnerMail(db);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "owner mail failed";
+      console.error("[cron/keep-alive] owner mail failed", message);
+      return NextResponse.json(
+        { status: "error", message: "Owner mail failed.", maintenance, soloFelice },
+        { status: 503 },
+      );
+    }
     try {
       const { runRetentionCleanup } = await import("@/lib/retention-cleanup");
       retention = await runRetentionCleanup(db);
@@ -64,11 +75,14 @@ export async function GET(request: Request) {
       const message = error instanceof Error ? error.message : "retention failed";
       console.error("[cron/keep-alive] retention cleanup failed", message);
       return NextResponse.json(
-        { status: "error", message: "Retention cleanup failed.", maintenance, soloFelice },
+        { status: "error", message: "Retention cleanup failed.", maintenance, soloFelice, ownerMail },
         { status: 503 },
       );
     }
   }
 
-  return NextResponse.json({ status: "ok", maintenance, soloFelice, retention }, { status: 200 });
+  return NextResponse.json(
+    { status: "ok", maintenance, soloFelice, ownerMail, retention },
+    { status: 200 },
+  );
 }

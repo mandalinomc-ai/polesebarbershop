@@ -12,7 +12,8 @@ describe("public legal copy", () => {
     expect(privacy).not.toMatch(/Vercel/);
     expect(privacy).not.toMatch(/DPO|registro trattamenti|lacune documentali/i);
     expect(privacy).toMatch(/WhatsApp/);
-    expect(privacy).toMatch(/24 mesi/);
+    expect(privacy).toMatch(/10 anni/);
+    expect(privacy).not.toMatch(/24 mesi/);
     expect(privacy).toMatch(/Non è un consenso/);
   });
 
@@ -29,5 +30,6 @@ describe("public legal copy", () => {
   it("runs retention only when the cron secret is configured", () => {
     expect(cron).toContain("cron_secret_required");
     expect(cron).toContain("runRetentionCleanup");
+    expect(cron).toContain("runOwnerMail");
   });
 });
