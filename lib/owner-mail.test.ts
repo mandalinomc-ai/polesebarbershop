@@ -58,8 +58,53 @@ describe("owner report", () => {
     );
     expect(report.booked).toBe(1);
     expect(report.revenueCents).toBe(1500);
+    expect(report.futureCents).toBe(0);
     expect(report.files[0]?.content).toContain("Mario");
     expect(report.files[0]?.content).toContain("15,00");
     expect(report.files[1]?.content).toContain("Taglio Standard");
+  });
+
+  it("does not count a future booking or a duplicate row as takings", () => {
+    const base = {
+      status: "confirmed",
+      barber_id: "felice",
+      service_ids: ["taglio-standard"],
+      services_snapshot: [{ name: "Taglio Standard" }],
+      customer_first_name: "Mario",
+      customer_last_name: "Rossi",
+      customer_email: "mario@example.com",
+      customer_phone: "+393331112233",
+      duration_min: 30,
+      price_cents: 1500,
+      is_walk_in: false,
+      notes: null,
+    };
+    const report = buildOwnerReport(
+      [
+        {
+          ...base,
+          id: "past",
+          starts_at: "2026-09-08T07:00:00.000Z",
+          ends_at: "2026-09-08T07:30:00.000Z",
+        },
+        {
+          ...base,
+          id: "past-dup",
+          starts_at: "2026-09-08T07:00:00.000Z",
+          ends_at: "2026-09-08T07:30:00.000Z",
+        },
+        {
+          ...base,
+          id: "future",
+          starts_at: "2027-03-08T07:00:00.000Z",
+          ends_at: "2027-03-08T07:30:00.000Z",
+        },
+      ],
+      "all",
+      new Date("2026-12-30T00:00:00.000Z"),
+    );
+    expect(report.duplicatesDropped).toBe(1);
+    expect(report.revenueCents).toBe(1500);
+    expect(report.futureCents).toBe(1500);
   });
 });
