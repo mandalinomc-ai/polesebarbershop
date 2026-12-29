@@ -62,6 +62,7 @@ export async function sendEmail(opts: {
   html: string;
   text?: string;
   ics?: { filename: string; content: string };
+  files?: { filename: string; content: string; contentType: string }[];
   /** Ignored — kept for call-site compatibility. */
   salonFallback?: boolean;
 }): Promise<EmailSendResult> {
@@ -76,6 +77,7 @@ export async function sendEmail(opts: {
       text: opts.text,
       replyTo,
       ics: opts.ics,
+      files: opts.files,
     });
     if (smtp.ok) {
       console.info("[email] inviata via SMTP", {
@@ -121,6 +123,7 @@ export async function sendEmail(opts: {
     text: opts.text,
     replyTo,
     ics: opts.ics,
+    files: opts.files,
   });
   if (gmail.ok) {
     console.info("[email] inviata via Gmail", { to: opts.to, subject: opts.subject, id: gmail.id });

@@ -8,12 +8,12 @@ import {
 } from "./retention-cleanup";
 
 describe("retention cutoff", () => {
-  it("is 24 months before the reference instant", () => {
-    const cutoff = retentionCutoff(new Date("2026-12-30T00:00:00.000Z"));
-    expect(cutoff.toISOString()).toBe("2024-12-30T00:00:00.000Z");
+  it("is 10 years before the reference instant", () => {
+    const cutoff = retentionCutoff(new Date("2036-12-30T00:00:00.000Z"));
+    expect(cutoff.toISOString()).toBe("2026-12-30T00:00:00.000Z");
   });
 
-  it("leaves a 2026 appointment inside the retention window", () => {
+  it("leaves a 2026 appointment inside the 10-year window in 2026", () => {
     const cutoff = retentionCutoff(new Date("2026-12-30T00:00:00.000Z"));
     expect(new Date("2026-09-07T08:00:00.000Z").getTime()).toBeGreaterThan(cutoff.getTime());
   });
