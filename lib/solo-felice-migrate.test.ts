@@ -16,6 +16,7 @@ describe("solo-felice-migrate", () => {
     expect(src).toMatch(/function rangesOverlap/);
     expect(src).toMatch(/as < be && bs < ae/);
     expect(src).toMatch(/export async function runSoloFeliceMigration/);
+    expect(src).toMatch(/if \(maintenanceStarted\) return result;/);
     expect(src).toMatch(/migrate_davide_to_felice/);
     expect(src).toMatch(/findHoldingSlot/);
     expect(src).toMatch(/Orario richiesto/);

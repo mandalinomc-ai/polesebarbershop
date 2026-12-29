@@ -59,12 +59,20 @@ function mergeService(base: Service, row?: ServiceDbRow | null): Service {
 }
 
 async function fetchDbRows(): Promise<Map<string, ServiceDbRow>> {
-  await runNoBufferMaintenance().then(() => {
+  const buffer = await runNoBufferMaintenance();
+  const migration = await runSoloFeliceMigration();
+  if (
+    buffer.servicesUpdated ||
+    buffer.appointmentsStripped ||
+    buffer.tagliNormalized ||
+    migration.moved ||
+    migration.conflictsPending ||
+    migration.subscriptions ||
+    migration.blocks ||
+    migration.davideDeactivated
+  ) {
     cache = null;
-  });
-  await runSoloFeliceMigration().then(() => {
-    cache = null;
-  });
+  }
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.rows;
   const empty = new Map<string, ServiceDbRow>();
   if (!isSupabaseConfigured()) {
