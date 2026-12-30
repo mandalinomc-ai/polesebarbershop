@@ -182,6 +182,12 @@ function isSubscriptionRow(row: AppointmentExportRow) {
   return Boolean(parseSubscriptionSeriesId(row.notes));
 }
 
+/** Report rows: confirmed visits only. Pending and cancelled/deleted stay out. */
+export function isConfirmedReportRow(row: { status: string; notes?: string | null }) {
+  if (hasExcludeFromStatsNote(row.notes)) return false;
+  return row.status === "confirmed" || row.status === "walk_in" || row.status === "completed";
+}
+
 function countsAsTakings(row: AppointmentExportRow, nowIso: string) {
   return (
     isPaidStatus(row.status) &&
@@ -208,11 +214,16 @@ export function buildOwnerReport(
   now = new Date(),
 ) {
   const nowIso = now.toISOString();
-  const scopedRaw = year === "all" ? rows : rows.filter((row) => inYear(row.starts_at, year));
+  const inScope = year === "all" ? rows : rows.filter((row) => inYear(row.starts_at, year));
+  const excludedUnconfirmed = inScope.filter((row) => row.status === "pending").length;
+  const excludedDeleted = inScope.filter(
+    (row) => row.status === "cancelled" || hasExcludeFromStatsNote(row.notes),
+  ).length;
+  const scopedRaw = inScope.filter(isConfirmedReportRow);
   const deduped = dedupeAppointments(scopedRaw);
   const scoped = deduped.rows;
   const paid = scoped.filter((row) => countsAsTakings(row, nowIso));
-  const booked = scoped.filter((row) => row.status !== "cancelled");
+  const booked = scoped;
   const future = booked.filter((row) => row.starts_at > nowIso);
   const revenueCents = paid.reduce((sum, row) => sum + (row.price_cents || 0), 0);
   const futureCents = future
@@ -220,9 +231,7 @@ export function buildOwnerReport(
     .reduce((sum, row) => sum + (row.price_cents || 0), 0);
   const subscriptionRows = scoped.filter(isSubscriptionRow);
   const subscriptionPast = subscriptionRows.filter((row) => countsAsTakings(row, nowIso));
-  const subscriptionFuture = subscriptionRows.filter(
-    (row) => row.status !== "cancelled" && row.starts_at > nowIso,
-  );
+  const subscriptionFuture = subscriptionRows.filter((row) => row.starts_at > nowIso);
   const clients = aggregateClients(scoped.map(toCrm))
     .map((client) => ({
       ...client,
@@ -238,7 +247,6 @@ export function buildOwnerReport(
       "telefono",
       "email",
       "visite",
-      "disdette",
       "spesa_euro",
       "ultimo_appuntamento",
       "servizio_principale",
@@ -250,7 +258,6 @@ export function buildOwnerReport(
       client.phone,
       client.email,
       client.pastVisits,
-      client.cancelledCount,
       euro(client.spendCents),
       client.lastVisitAt ? formatWallDate(new Date(client.lastVisitAt)) : "",
       client.topService || "",
@@ -287,9 +294,10 @@ export function buildOwnerReport(
   const top = clients.slice(0, 15);
   const textLines = [
     `Report ${label} — ${SITE.name}`,
-    `Appuntamenti già svolti, non disdetti: ${paid.length}`,
+    `Esclusi dal report: ${excludedUnconfirmed} da confermare e ${excludedDeleted} eliminati o disdetti.`,
+    `Appuntamenti confermati già svolti: ${paid.length}`,
     `Incasso già maturato: ${euro(revenueCents)} €`,
-    `Prenotazioni future non disdette: ${future.length}, valore ${euro(futureCents)} € (non è incasso)`,
+    `Prenotazioni future confermate: ${future.length}, valore ${euro(futureCents)} € (non è incasso)`,
     `Abbonamenti: ${subscriptionPast.length} visite già svolte per ${euro(subscriptionPast.reduce((sum, row) => sum + (row.price_cents || 0), 0))} €; ${subscriptionFuture.length} date future`,
     `Righe doppie escluse: ${deduped.dropped}`,
     `Clienti: ${clients.length}`,
@@ -308,11 +316,13 @@ export function buildOwnerReport(
     booked: booked.length,
     revenueCents,
     futureCents,
+    excludedUnconfirmed,
+    excludedDeleted,
     duplicatesDropped: deduped.dropped,
     clientCount: clients.length,
     subject: `Report ${label} — ${SITE.name}`,
     text: textLines.join("\n"),
-    html: `<p><strong>Report ${label}</strong></p><p>Appuntamenti già svolti: ${paid.length}<br/>Incasso già maturato: ${euro(revenueCents)} €<br/>Prenotazioni future: ${future.length}, valore ${euro(futureCents)} €, non conteggiato come incasso<br/>Abbonamenti già svolti: ${subscriptionPast.length}<br/>Righe doppie escluse: ${deduped.dropped}<br/>Clienti: ${clients.length}</p><p>In allegato trovi l'elenco clienti e l'agenda completa.</p>`,
+    html: `<p><strong>Report ${label}</strong></p><p>Esclusi: ${excludedUnconfirmed} da confermare e ${excludedDeleted} eliminati o disdetti.<br/>Appuntamenti confermati già svolti: ${paid.length}<br/>Incasso già maturato: ${euro(revenueCents)} €<br/>Prenotazioni future confermate: ${future.length}, valore ${euro(futureCents)} €, non conteggiato come incasso<br/>Abbonamenti già svolti: ${subscriptionPast.length}<br/>Righe doppie escluse: ${deduped.dropped}<br/>Clienti: ${clients.length}</p><p>In allegato trovi l'elenco clienti e l'agenda completa.</p>`,
     files: [
       {
         filename: `clienti-${label.replace(/[^a-z0-9]+/gi, "-")}.csv`,
@@ -352,7 +362,7 @@ export async function runOwnerMail(db: SupabaseClient, now = new Date()) {
   const today = romeToday(now);
   const log = await readLog();
   const rows = await loadAppointments(db);
-  const bookedCount = rows.filter((row) => row.status !== "cancelled").length;
+  const bookedCount = rows.filter(isConfirmedReportRow).length;
   const sent: string[] = [];
 
   const birthdayId = birthdayDue(today, log);
