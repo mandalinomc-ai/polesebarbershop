@@ -107,4 +107,37 @@ describe("owner report", () => {
     expect(report.revenueCents).toBe(1500);
     expect(report.futureCents).toBe(1500);
   });
+
+  it("leaves pending and cancelled appointments out of the report", () => {
+    const base = {
+      barber_id: "felice",
+      service_ids: ["taglio-standard"],
+      services_snapshot: [{ name: "Taglio Standard" }],
+      customer_first_name: "Mario",
+      customer_last_name: "Rossi",
+      customer_email: "mario@example.com",
+      customer_phone: "+393331112233",
+      duration_min: 30,
+      price_cents: 1500,
+      is_walk_in: false,
+      notes: null,
+      starts_at: "2026-09-08T07:00:00.000Z",
+      ends_at: "2026-09-08T07:30:00.000Z",
+    };
+    const report = buildOwnerReport(
+      [
+        { ...base, id: "ok", status: "confirmed" },
+        { ...base, id: "wait", status: "pending", customer_phone: "+393339998887" },
+        { ...base, id: "gone", status: "cancelled", customer_phone: "+393337776665" },
+      ],
+      "all",
+      new Date("2026-12-30T00:00:00.000Z"),
+    );
+    expect(report.excludedUnconfirmed).toBe(1);
+    expect(report.excludedDeleted).toBe(1);
+    expect(report.revenueCents).toBe(1500);
+    expect(report.files[1]?.content).toContain("confirmed");
+    expect(report.files[1]?.content).not.toContain("pending");
+    expect(report.files[1]?.content).not.toContain("cancelled");
+  });
 });
