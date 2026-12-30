@@ -182,6 +182,20 @@ function isSubscriptionRow(row: AppointmentExportRow) {
   return Boolean(parseSubscriptionSeriesId(row.notes));
 }
 
+function normalizedName(value: string | null | undefined) {
+  return (value || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** Always omitted from the visit report. Not removed from the live agenda. */
+export function isHiddenReportClient(row: {
+  customer_first_name?: string | null;
+  customer_last_name?: string | null;
+}) {
+  const first = normalizedName(row.customer_first_name);
+  const last = normalizedName(row.customer_last_name);
+  return (first === "eugenio" && last === "ciullo") || first === "eugenio ciullo";
+}
+
 /** Report rows: confirmed visits only. Pending and cancelled/deleted stay out. */
 export function isConfirmedReportRow(row: { status: string; notes?: string | null }) {
   if (hasExcludeFromStatsNote(row.notes)) return false;
@@ -219,7 +233,10 @@ export function buildOwnerReport(
   const excludedDeleted = inScope.filter(
     (row) => row.status === "cancelled" || hasExcludeFromStatsNote(row.notes),
   ).length;
-  const scopedRaw = inScope.filter(isConfirmedReportRow);
+  const excludedHidden = inScope.filter(
+    (row) => isConfirmedReportRow(row) && isHiddenReportClient(row),
+  ).length;
+  const scopedRaw = inScope.filter((row) => isConfirmedReportRow(row) && !isHiddenReportClient(row));
   const deduped = dedupeAppointments(scopedRaw);
   const scoped = deduped.rows;
   const paid = scoped.filter((row) => countsAsTakings(row, nowIso));
@@ -294,7 +311,7 @@ export function buildOwnerReport(
   const top = clients.slice(0, 15);
   const textLines = [
     `Report ${label} — ${SITE.name}`,
-    `Esclusi dal report: ${excludedUnconfirmed} da confermare e ${excludedDeleted} eliminati o disdetti.`,
+    `Esclusi dal report: ${excludedUnconfirmed} da confermare, ${excludedDeleted} eliminati o disdetti, ${excludedHidden} visite tolte.`,
     `Appuntamenti confermati già svolti: ${paid.length}`,
     `Incasso già maturato: ${euro(revenueCents)} €`,
     `Prenotazioni future confermate: ${future.length}, valore ${euro(futureCents)} € (non è incasso)`,
@@ -308,7 +325,7 @@ export function buildOwnerReport(
         `${index + 1}. ${client.name} — ${euro(client.spendCents)} € — ${client.pastVisits} visite — ${client.phone || client.email || "senza contatto"}`,
     ),
     "",
-    "In allegato: elenco clienti e agenda completa, da conservare e da poter ricaricare.",
+    "In allegato: elenco clienti e agenda completa.",
   ];
 
   return {
@@ -318,11 +335,12 @@ export function buildOwnerReport(
     futureCents,
     excludedUnconfirmed,
     excludedDeleted,
+    excludedHidden,
     duplicatesDropped: deduped.dropped,
     clientCount: clients.length,
     subject: `Report ${label} — ${SITE.name}`,
     text: textLines.join("\n"),
-    html: `<p><strong>Report ${label}</strong></p><p>Esclusi: ${excludedUnconfirmed} da confermare e ${excludedDeleted} eliminati o disdetti.<br/>Appuntamenti confermati già svolti: ${paid.length}<br/>Incasso già maturato: ${euro(revenueCents)} €<br/>Prenotazioni future confermate: ${future.length}, valore ${euro(futureCents)} €, non conteggiato come incasso<br/>Abbonamenti già svolti: ${subscriptionPast.length}<br/>Righe doppie escluse: ${deduped.dropped}<br/>Clienti: ${clients.length}</p><p>In allegato trovi l'elenco clienti e l'agenda completa.</p>`,
+    html: `<p><strong>Report ${label}</strong></p><p>Esclusi: ${excludedUnconfirmed} da confermare, ${excludedDeleted} eliminati o disdetti, ${excludedHidden} visite tolte.<br/>Appuntamenti confermati già svolti: ${paid.length}<br/>Incasso già maturato: ${euro(revenueCents)} €<br/>Prenotazioni future confermate: ${future.length}, valore ${euro(futureCents)} €, non conteggiato come incasso<br/>Abbonamenti già svolti: ${subscriptionPast.length}<br/>Righe doppie escluse: ${deduped.dropped}<br/>Clienti: ${clients.length}</p><p>In allegato trovi l'elenco clienti e l'agenda completa.</p>`,
     files: [
       {
         filename: `clienti-${label.replace(/[^a-z0-9]+/gi, "-")}.csv`,
@@ -347,6 +365,27 @@ function reportRecipient() {
   return process.env.OWNER_REPORT_REVIEW_EMAIL?.trim() || getBookingNotificationEmail();
 }
 
+/** Send the opening report to the review inbox only. Does not write the CSV files. */
+export async function sendOpeningReportForReview(db: SupabaseClient) {
+  const review = process.env.OWNER_REPORT_REVIEW_EMAIL?.trim();
+  const salon = getBookingNotificationEmail().trim();
+  if (!review || review.toLowerCase() === salon.toLowerCase()) {
+    throw new Error("Il report va solo all'indirizzo di revisione.");
+  }
+  const rows = await loadAppointments(db);
+  const report = buildOwnerReport(rows, "all");
+  await sendOwner(report.subject, report.text, report.html, report.files);
+  return {
+    booked: report.booked,
+    revenueCents: report.revenueCents,
+    futureCents: report.futureCents,
+    clientCount: report.clientCount,
+    excludedUnconfirmed: report.excludedUnconfirmed,
+    excludedDeleted: report.excludedDeleted,
+    excludedHidden: report.excludedHidden,
+  };
+}
+
 async function sendOwner(subject: string, text: string, html: string, files?: { filename: string; content: string; contentType: string }[]) {
   const result = await sendEmail({
     to: reportRecipient(),
@@ -362,7 +401,7 @@ export async function runOwnerMail(db: SupabaseClient, now = new Date()) {
   const today = romeToday(now);
   const log = await readLog();
   const rows = await loadAppointments(db);
-  const bookedCount = rows.filter(isConfirmedReportRow).length;
+  const bookedCount = rows.filter((row) => isConfirmedReportRow(row) && !isHiddenReportClient(row)).length;
   const sent: string[] = [];
 
   const birthdayId = birthdayDue(today, log);
@@ -390,10 +429,6 @@ export async function runOwnerMail(db: SupabaseClient, now = new Date()) {
   const archiveId = archiveDue(log);
   if (archiveId) {
     const report = buildOwnerReport(rows, "all");
-    await mkdir(mailDir(), { recursive: true });
-    for (const file of report.files) {
-      await writeFile(path.join(mailDir(), file.filename), file.content);
-    }
     await sendOwner(report.subject, report.text, report.html, report.files);
     await markSent(log, archiveId);
     sent.push(archiveId);
@@ -402,10 +437,6 @@ export async function runOwnerMail(db: SupabaseClient, now = new Date()) {
   const reportYear = annualReportYear(today, log);
   if (reportYear) {
     const report = buildOwnerReport(rows, reportYear);
-    await mkdir(mailDir(), { recursive: true });
-    for (const file of report.files) {
-      await writeFile(path.join(mailDir(), `${reportYear}-${file.filename}`), file.content);
-    }
     await sendOwner(report.subject, report.text, report.html, report.files);
     await markSent(log, `annual-${reportYear}`);
     sent.push(`annual-${reportYear}`);
