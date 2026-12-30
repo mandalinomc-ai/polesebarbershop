@@ -140,4 +140,44 @@ describe("owner report", () => {
     expect(report.files[1]?.content).not.toContain("pending");
     expect(report.files[1]?.content).not.toContain("cancelled");
   });
+
+  it("always leaves Eugenio Ciullo out of visits and takings", () => {
+    const base = {
+      barber_id: "felice",
+      service_ids: ["taglio-standard"],
+      services_snapshot: [{ name: "Taglio Standard" }],
+      customer_email: "",
+      customer_phone: "+393331112233",
+      duration_min: 30,
+      price_cents: 1500,
+      is_walk_in: false,
+      notes: null,
+      status: "confirmed",
+      starts_at: "2026-09-08T07:00:00.000Z",
+      ends_at: "2026-09-08T07:30:00.000Z",
+    };
+    const report = buildOwnerReport(
+      [
+        {
+          ...base,
+          id: "keep",
+          customer_first_name: "Mario",
+          customer_last_name: "Rossi",
+        },
+        {
+          ...base,
+          id: "hide",
+          customer_first_name: "Eugenio",
+          customer_last_name: "Ciullo",
+          customer_phone: "+393339990000",
+        },
+      ],
+      "all",
+      new Date("2026-12-30T00:00:00.000Z"),
+    );
+    expect(report.excludedHidden).toBe(1);
+    expect(report.revenueCents).toBe(1500);
+    expect(report.files[0]?.content).not.toMatch(/Eugenio|Ciullo/);
+    expect(report.files[1]?.content).not.toMatch(/Eugenio|Ciullo/);
+  });
 });
